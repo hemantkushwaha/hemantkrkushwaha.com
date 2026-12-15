@@ -7,7 +7,7 @@ import { usePageMetadata } from '../hooks/usePageMetadata';
 import { academicBooks } from '../data/bookData';
 import { AcademicBookCard } from '../components/academics/AcademicBookCard';
 import { Link } from '../router/RouterContext';
-import { GraduationCap, Bookmark, Sparkles, ArrowRight } from 'lucide-react';
+import { GraduationCap, Bookmark, Sparkles, ArrowRight, BookOpen, FlaskConical } from 'lucide-react';
 
 export function AcademicsPage() {
   usePageMetadata({
@@ -27,6 +27,88 @@ export function AcademicsPage() {
 
       <Container size="xl">
         <div className="space-y-16">
+          {/* Featured Interactive Course Hub: Generative AI (Theory + Lab) */}
+          <section
+            id="generative-ai-hub-featured"
+            aria-labelledby="featured-genai-heading"
+            className="rounded-2xl border border-stone-200 bg-white p-6 sm:p-8 shadow-xs space-y-6"
+          >
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 pb-5 border-b border-stone-200">
+              <div className="space-y-2 max-w-2xl">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-stone-500">
+                  <span className="font-semibold text-stone-950">Interactive Learning Hub</span>
+                  <span aria-hidden="true">&middot;</span>
+                  <span>B.Tech DS CEC · Semester 6 · 2026–2027</span>
+                </div>
+                <h2
+                  id="featured-genai-heading"
+                  className="font-serif text-2xl sm:text-3xl font-medium text-stone-950"
+                >
+                  Generative AI — Theory (CSE407) &amp; Lab (CSE407P)
+                </h2>
+                <p className="text-sm text-stone-600 leading-relaxed">
+                  Follow the course lecture by lecture, access verified notes and slide decks, track your own progress locally, and work through all 15 planned laboratory sessions.
+                </p>
+              </div>
+
+              <div className="shrink-0">
+                <Link
+                  href="/academics/courses"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-stone-900 text-stone-50 text-sm font-medium hover:bg-stone-800 transition-colors"
+                >
+                  <span>Open Courses &amp; Subjects</span>
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </Link>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <Link
+                href="/academics/courses/generative-ai"
+                className="group rounded-xl border border-stone-200 bg-stone-50/60 hover:bg-white hover:border-stone-400 transition-colors p-5 flex items-start justify-between gap-4"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2 text-xs font-mono text-stone-500">
+                    <span className="font-semibold text-stone-950">CSE407</span>
+                    <span aria-hidden="true">&middot;</span>
+                    <span>Theory</span>
+                    <span aria-hidden="true">&middot;</span>
+                    <span>Credits 3-0-0-3</span>
+                  </div>
+                  <h3 className="font-serif text-xl font-medium text-stone-950 group-hover:text-stone-700">
+                    Generative AI — Theory Space
+                  </h3>
+                  <p className="text-xs sm:text-sm text-stone-600">
+                    5 units &middot; 45 planned lectures &middot; 10 note docs &middot; 15 PPT decks &middot; revision tracker
+                  </p>
+                </div>
+                <BookOpen className="w-5 h-5 text-stone-500 shrink-0 mt-1" aria-hidden="true" />
+              </Link>
+
+              <Link
+                href="/academics/courses/generative-ai-lab"
+                className="group rounded-xl border border-stone-200 bg-stone-50/60 hover:bg-white hover:border-stone-400 transition-colors p-5 flex items-start justify-between gap-4"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2 text-xs font-mono text-stone-500">
+                    <span className="font-semibold text-stone-950">CSE407P</span>
+                    <span aria-hidden="true">&middot;</span>
+                    <span>Laboratory</span>
+                    <span aria-hidden="true">&middot;</span>
+                    <span>Credits 0-0-2-1</span>
+                  </div>
+                  <h3 className="font-serif text-xl font-medium text-stone-950 group-hover:text-stone-700">
+                    Generative AI — Lab Space
+                  </h3>
+                  <p className="text-xs sm:text-sm text-stone-600">
+                    12-week syllabus &middot; 15 planned sessions &middot; safety guide &middot; 5 beyond-syllabus labs
+                  </p>
+                </div>
+                <FlaskConical className="w-5 h-5 text-stone-500 shrink-0 mt-1" aria-hidden="true" />
+              </Link>
+            </div>
+          </section>
+
           {/* Featured Academic Books Catalogue (All 5 Books) */}
           <section
             id="academic-books"

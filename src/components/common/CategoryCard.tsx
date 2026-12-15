@@ -9,10 +9,11 @@ interface CategoryCardProps {
 }
 
 export function CategoryCard({ category }: CategoryCardProps) {
+  const isCourses = category.targetUrl === '/academics/courses';
   const isLectures = category.targetUrl === '/academics/lectures';
   const isPublications = category.targetUrl === '/research/publications';
   const isBooks = category.targetUrl === '/academics/books';
-  const isLive = isLectures || isPublications || isBooks;
+  const isLive = isCourses || isLectures || isPublications || isBooks;
 
   return (
     <article
@@ -62,7 +63,9 @@ export function CategoryCard({ category }: CategoryCardProps) {
         {/* Footer */}
         <div className="pt-5 mt-6 border-t border-stone-100 flex items-center justify-between text-xs text-stone-500">
           <span className={`font-medium ${isLive ? 'text-emerald-700' : 'text-stone-400'}`}>
-            {isBooks
+            {isCourses
+              ? 'Live Hub (CSE407 & CSE407P)'
+              : isBooks
               ? 'Live Catalogue (5 Books)'
               : isPublications
               ? 'Live Archive (5 Papers)'

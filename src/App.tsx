@@ -13,6 +13,11 @@ import { SubjectPage } from './pages/academics/SubjectPage';
 import { UnitPage } from './pages/academics/UnitPage';
 import { TopicPage } from './pages/academics/TopicPage';
 import { BooksPage } from './pages/academics/BooksPage';
+import { CoursesPage } from './pages/academics/CoursesPage';
+import { GenerativeAiTheoryPage } from './pages/academics/GenerativeAiTheoryPage';
+import { GenerativeAiUnitPage } from './pages/academics/GenerativeAiUnitPage';
+import { GenerativeAiLecturePage } from './pages/academics/GenerativeAiLecturePage';
+import { GenerativeAiLabPage } from './pages/academics/GenerativeAiLabPage';
 import { WritingBooksPage } from './pages/writings/WritingBooksPage';
 import { Container } from './components/common/Container';
 import { Compass } from 'lucide-react';
@@ -25,6 +30,34 @@ function PageRouter() {
     const rawSlug = path.slice('/content/'.length).split('/')[0]?.trim();
     if (rawSlug) {
       return <ContentDetailPage slug={rawSlug} key={rawSlug} />;
+    }
+  }
+
+  // Academic Courses & Generative AI Learning Hub hierarchy
+  if (path === '/academics/courses') {
+    return <CoursesPage />;
+  }
+
+  if (path === '/academics/courses/generative-ai') {
+    return <GenerativeAiTheoryPage />;
+  }
+
+  if (path === '/academics/courses/generative-ai-lab') {
+    return <GenerativeAiLabPage />;
+  }
+
+  if (path.startsWith('/academics/courses/generative-ai/unit/')) {
+    const unitSlug = path.slice('/academics/courses/generative-ai/unit/'.length).split('/')[0]?.trim();
+    if (unitSlug) {
+      return <GenerativeAiUnitPage unitSlug={unitSlug} key={unitSlug} />;
+    }
+  }
+
+  if (path.startsWith('/academics/courses/generative-ai/lecture/')) {
+    const rawNum = path.slice('/academics/courses/generative-ai/lecture/'.length).split('/')[0]?.trim();
+    const parsedNum = Number.parseInt(rawNum || '', 10);
+    if (Number.isInteger(parsedNum) && parsedNum >= 1 && parsedNum <= 45) {
+      return <GenerativeAiLecturePage lectureNumber={parsedNum} key={`lecture-${parsedNum}`} />;
     }
   }
 

@@ -86,7 +86,7 @@ export interface LmsRepository {
     email: string;
     mobileNumber: string;
     password: string;
-  }): Promise<{ token: string; user: StoredProfileRecord }>;
+  }): Promise<{ token: string; refreshToken?: string; user: StoredProfileRecord }>;
 
   registerStudentAccount(input: {
     universityRollNumber: string;
@@ -97,9 +97,21 @@ export interface LmsRepository {
     enrollments: CourseEnrollmentRecord[];
   }): Promise<{ user: StoredProfileRecord; previewVerificationCode?: string }>;
 
-  verifyStudentEmail(email: string, code: string): Promise<{ token: string; user: StoredProfileRecord }>;
+  verifyStudentEmail(email: string, code: string): Promise<{ token: string; refreshToken?: string; user: StoredProfileRecord }>;
 
-  loginWithPassword(email: string, password: string): Promise<{ token: string; user: StoredProfileRecord }>;
+  loginWithPassword(
+    email: string,
+    password: string,
+    options?: { allowFacultyEnvBootstrap?: boolean }
+  ): Promise<{ token: string; refreshToken?: string; user: StoredProfileRecord }>;
+
+  findStudentLoginEmailByRoll(rollNumber: string): Promise<string | null>;
+
+  requestPasswordReset(email: string, redirectTo?: string): Promise<void>;
+
+  refreshAuthSession?(
+    refreshToken: string
+  ): Promise<{ token: string; refreshToken?: string; user: StoredProfileRecord } | null>;
 
   authenticateBearerToken(token: string): Promise<StoredProfileRecord | null>;
 
@@ -748,12 +760,47 @@ export class SupabaseLmsRepository implements LmsRepository {
     return data ? mapProfileRow(data) : null;
   }
 
+  public async findStudentLoginEmailByRoll(rollNumber: string): Promise<string | null> {
+    const sb = this.requireClient();
+    const roll = normalizeRoll(rollNumber);
+    if (!roll) return null;
+    const { data, error } = await sb
+      .from('student_profiles')
+      .select('email')
+      .eq('university_roll_number', roll)
+      .eq('role', 'student')
+      .maybeSingle();
+    if (error) mapSupabaseDbError(error, 'Failed to resolve student account.');
+    return data?.email ? String(data.email).toLowerCase() : null;
+  }
+
+  public async requestPasswordReset(emailRaw: string, redirectTo?: string): Promise<void> {
+    this.requireClient();
+    const email = emailRaw.trim().toLowerCase();
+    const authClient = this.requireFreshAuthClient();
+    try {
+      const { error } = await authClient.auth.resetPasswordForEmail(
+        email,
+        redirectTo ? { redirectTo } : undefined
+      );
+      if (error && isDatabaseConnectivityFailure(error)) {
+        throw new LmsDbUnavailableError('Password reset service is temporarily unavailable.');
+      }
+      // Deliberately ignore user-not-found / rate-limit details so arbitrary email existence is never revealed.
+    } catch (err) {
+      if (err instanceof LmsDbUnavailableError) throw err;
+      if (isDatabaseConnectivityFailure(err)) {
+        throw new LmsDbUnavailableError('Password reset service is temporarily unavailable.');
+      }
+    }
+  }
+
   public async claimFacultyAccount(input: {
     fullName: string;
     email: string;
     mobileNumber: string;
     password: string;
-  }): Promise<{ token: string; user: StoredProfileRecord }> {
+  }): Promise<{ token: string; refreshToken?: string; user: StoredProfileRecord }> {
     const sb = this.requireClient();
     await this.ensureCatalogSeeded();
 
@@ -811,7 +858,11 @@ export class SupabaseLmsRepository implements LmsRepository {
     }
 
     const profile = await this.getProfileByAccountId(profData.id);
-    return { token: signInData.session.access_token, user: profile! };
+    return {
+      token: signInData.session.access_token,
+      refreshToken: signInData.session.refresh_token,
+      user: profile!,
+    };
   }
 
   public async registerStudentAccount(input: {
@@ -908,7 +959,7 @@ export class SupabaseLmsRepository implements LmsRepository {
   public async verifyStudentEmail(
     emailRaw: string,
     codeRaw: string
-  ): Promise<{ token: string; user: StoredProfileRecord }> {
+  ): Promise<{ token: string; refreshToken?: string; user: StoredProfileRecord }> {
     const sb = this.requireClient();
     const email = emailRaw.trim().toLowerCase();
     const code = codeRaw.trim();
@@ -936,16 +987,22 @@ export class SupabaseLmsRepository implements LmsRepository {
     const updated = await this.getProfileByAccountId(existingProfile.accountId);
     if (!updated) throw new LmsDbUnavailableError('Profile vanished after verification.');
 
-    return { token: verifyRes.data.session.access_token, user: updated };
+    return {
+      token: verifyRes.data.session.access_token,
+      refreshToken: verifyRes.data.session.refresh_token,
+      user: updated,
+    };
   }
 
   public async loginWithPassword(
     emailRaw: string,
-    password: string
-  ): Promise<{ token: string; user: StoredProfileRecord }> {
+    password: string,
+    options?: { allowFacultyEnvBootstrap?: boolean }
+  ): Promise<{ token: string; refreshToken?: string; user: StoredProfileRecord }> {
     const sb = this.requireClient();
     await this.ensureCatalogSeeded();
 
+    const allowBootstrap = options?.allowFacultyEnvBootstrap !== false;
     const email = emailRaw.trim().toLowerCase();
     const authClient = this.requireFreshAuthClient();
     const signInRes = await authClient.auth.signInWithPassword({ email, password });
@@ -955,6 +1012,7 @@ export class SupabaseLmsRepository implements LmsRepository {
       const envEmail = process.env.FACULTY_ADMIN_EMAIL?.trim().toLowerCase();
       const envPass = process.env.FACULTY_ADMIN_PASSWORD?.trim();
       if (
+        allowBootstrap &&
         !profile &&
         envEmail &&
         envPass &&
@@ -997,13 +1055,18 @@ export class SupabaseLmsRepository implements LmsRepository {
           'Your account has been deactivated by faculty. Please contact your instructor.'
         );
       }
-      return { token: signInRes.data.session.access_token, user: profile };
+      return {
+        token: signInRes.data.session.access_token,
+        refreshToken: signInRes.data.session.refresh_token,
+        user: profile,
+      };
     }
 
-    // Check first-time faculty admin env bootstrap ONLY if NO profile exists yet in DB
+    // Check first-time faculty admin env bootstrap ONLY if allowed and NO profile exists yet in DB
     const envEmail = process.env.FACULTY_ADMIN_EMAIL?.trim().toLowerCase();
     const envPass = process.env.FACULTY_ADMIN_PASSWORD?.trim();
     if (
+      allowBootstrap &&
       envEmail &&
       envPass &&
       envPass.length >= 8 &&
@@ -1058,13 +1121,53 @@ export class SupabaseLmsRepository implements LmsRepository {
         throw new LmsDbUnavailableError('Faculty Auth session failed after bootstrap.');
       }
       const prof = await this.getProfileByAccountId(inserted.id);
-      return { token: retry.data.session.access_token, user: prof! };
+      return {
+        token: retry.data.session.access_token,
+        refreshToken: retry.data.session.refresh_token,
+        user: prof!,
+      };
     }
 
     if (signInRes.error && isDatabaseConnectivityFailure(signInRes.error)) {
       throw new LmsDbUnavailableError('Supabase Auth service is unavailable.');
     }
     throw new LmsHttpError(401, 'Invalid email or password.');
+  }
+
+  public async refreshAuthSession(
+    refreshToken: string
+  ): Promise<{ token: string; refreshToken?: string; user: StoredProfileRecord } | null> {
+    if (!refreshToken) return null;
+    try {
+      const authClient = this.requireFreshAuthClient();
+      const { data, error } = await authClient.auth.refreshSession({
+        refresh_token: refreshToken,
+      });
+      if (error) {
+        if (isDatabaseConnectivityFailure(error)) {
+          throw new LmsDbUnavailableError('Authentication service unavailable.');
+        }
+        return null;
+      }
+      const accessToken = data.session?.access_token;
+      const userId = data.user?.id || data.session?.user?.id;
+      if (!accessToken || !userId) return null;
+      const profile = await this.fetchProfileByAuthUserId(userId);
+      if (!profile || profile.accountStatus !== 'active' || !profile.emailVerified) {
+        return null;
+      }
+      return {
+        token: accessToken,
+        refreshToken: data.session?.refresh_token ?? refreshToken,
+        user: profile,
+      };
+    } catch (err) {
+      if (err instanceof LmsDbUnavailableError) throw err;
+      if (isDatabaseConnectivityFailure(err)) {
+        throw new LmsDbUnavailableError('Authentication service unavailable.');
+      }
+      return null;
+    }
   }
 
   public async authenticateBearerToken(token: string): Promise<StoredProfileRecord | null> {

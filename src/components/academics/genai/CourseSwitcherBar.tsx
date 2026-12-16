@@ -1,17 +1,19 @@
 /**
  * Top navigation switcher bar for the protected Generative AI Learning Hub.
  * Displays active user identity, separates CSE407 (Theory), My Assessments,
- * CSE407P (Lab), Faculty Portal (faculty only), and Sign In / Sign Out controls.
+ * CSE407P (Lab), Faculty Portal (faculty only), and separate Student Login /
+ * Faculty Login entry links when unauthenticated.
  */
 
 import {
   BookOpen,
   ClipboardCheck,
   FlaskConical,
+  GraduationCap,
   LayoutGrid,
-  LogIn,
   LogOut,
   Shield,
+  ShieldCheck,
 } from 'lucide-react';
 import { Link, useRouter } from '../../../router/RouterContext';
 import { useLmsAuth } from '../../../context/LmsAuthContext';
@@ -32,12 +34,13 @@ export function CourseSwitcherBar({ active }: CourseSwitcherBarProps) {
     }`;
 
   const handleLogout = async () => {
+    const targetLogin = isFaculty ? '/faculty/login' : '/student/login';
     await logout();
-    navigate('/academics/courses/login', { replace: true });
+    navigate(targetLogin, { replace: true });
   };
 
   return (
-    <div className="flex flex-col items-start lg:items-end gap-2">
+    <div className="flex flex-col items-start lg:items-end gap-2.5">
       <nav
         aria-label="Generative AI course switcher"
         className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-stone-100 border border-stone-200/90"
@@ -85,13 +88,28 @@ export function CourseSwitcherBar({ active }: CourseSwitcherBarProps) {
           </button>
         </div>
       ) : (
-        <Link
-          href="/academics/courses/login"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-900 hover:text-stone-600"
+        <div
+          aria-label="Separate portal sign-in links"
+          className="flex flex-wrap items-center gap-2 sm:gap-3 text-xs"
         >
-          <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Student / Faculty Sign In</span>
-        </Link>
+          <Link
+            href="/student/login"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-stone-300 bg-white font-medium text-stone-900 hover:bg-stone-100 transition-colors whitespace-nowrap"
+          >
+            <GraduationCap className="w-3.5 h-3.5 text-stone-700" aria-hidden="true" />
+            <span>Student Login</span>
+          </Link>
+          <span className="hidden sm:inline text-stone-300" aria-hidden="true">
+            |
+          </span>
+          <Link
+            href="/faculty/login"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-stone-300 bg-stone-50 font-medium text-stone-800 hover:bg-stone-200/70 transition-colors whitespace-nowrap"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-stone-700" aria-hidden="true" />
+            <span>Faculty Login</span>
+          </Link>
+        </div>
       )}
     </div>
   );

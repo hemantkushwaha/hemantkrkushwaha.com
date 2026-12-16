@@ -336,14 +336,90 @@ export class InMemoryPgHarness implements LmsRepository {
     return { token, user: structuredClone(entry.profile) };
   }
 
+  public async findStudentLoginEmailByRoll(rollNumber: string): Promise<string | null> {
+    const roll = normalizeRoll(rollNumber);
+    if (!roll) return null;
+    for (const row of this.profiles.values()) {
+      if (row.profile.role === 'student' && row.profile.universityRollNumber === roll) {
+        return row.profile.email;
+      }
+    }
+    return null;
+  }
+
+  public async requestPasswordReset(_email: string, _redirectTo?: string): Promise<void> {
+    return;
+  }
+
+  /**
+   * Test-only helper to seed faculty/admin/missing-profile/inactive/unverified accounts directly
+   * so tests can verify separate portal rules without hitting live Supabase Auth.
+   */
+  public seedTestAccountForAuth(input: {
+    role: LmsRole;
+    email: string;
+    password: string;
+    fullName: string;
+    universityRollNumber?: string | null;
+    accountStatus?: 'active' | 'inactive' | 'pending_verification';
+    emailVerified?: boolean;
+    enrollments?: CourseEnrollmentRecord[];
+    skipProfileRow?: boolean;
+  }): { accountId: string; authUserId: string } {
+    const email = input.email.trim().toLowerCase();
+    const accountId = crypto.randomUUID();
+    const authUserId = crypto.randomUUID();
+    const profile: StoredProfileRecord = {
+      accountId,
+      authUserId,
+      role: input.role,
+      universityRollNumber: input.universityRollNumber ?? null,
+      fullName: input.fullName,
+      email,
+      mobileNumber: 'Faculty Office',
+      accountStatus: input.accountStatus ?? 'active',
+      emailVerified: input.emailVerified ?? true,
+      mobileVerified: false,
+      registeredAt: new Date().toISOString(),
+      enrollments:
+        input.enrollments ??
+        [
+          { courseCode: 'CSE407', section: 'A', status: 'active', enrolledAt: new Date().toISOString() },
+          { courseCode: 'CSE407P', section: 'A1', status: 'active', enrolledAt: new Date().toISOString() },
+        ],
+    };
+    this.profiles.set(accountId, {
+      profile,
+      passwordHash: hashPasswordScrypt(input.password),
+      verificationCodeHash: null,
+      verificationExpiresAt: null,
+    });
+    if (input.skipProfileRow) {
+      // Simulate auth user with missing DB profile row
+      this.orphanedAuthCredentials.set(email, hashPasswordScrypt(input.password));
+      this.profiles.delete(accountId);
+    }
+    return { accountId, authUserId };
+  }
+
+  private orphanedAuthCredentials = new Map<string, string>();
+
   public async loginWithPassword(
     emailRaw: string,
-    password: string
-  ): Promise<{ token: string; user: StoredProfileRecord }> {
+    password: string,
+    _options?: { allowFacultyEnvBootstrap?: boolean }
+  ): Promise<{ token: string; refreshToken?: string; user: StoredProfileRecord }> {
     await this.ensureCatalogSeeded();
     const email = emailRaw.trim().toLowerCase();
     const entry = Array.from(this.profiles.values()).find((r) => r.profile.email === email);
-    if (!entry || !verifyPasswordScrypt(password, entry.passwordHash)) {
+    if (!entry) {
+      const orphanHash = this.orphanedAuthCredentials.get(email);
+      if (orphanHash && verifyPasswordScrypt(password, orphanHash)) {
+        throw new LmsHttpError(403, 'Account profile is not initialized in the LMS database.');
+      }
+      throw new LmsHttpError(401, 'Invalid email or password.');
+    }
+    if (!verifyPasswordScrypt(password, entry.passwordHash)) {
       throw new LmsHttpError(401, 'Invalid email or password.');
     }
     if (!entry.profile.emailVerified || entry.profile.accountStatus === 'pending_verification') {

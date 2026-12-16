@@ -154,7 +154,7 @@ export class LmsStore {
       mobileNumber: mobileNumber || 'Faculty Office',
       password: input.password,
     });
-    return { token: res.token, user: this.toPublicProfile(res.user) };
+    return { token: res.token, refreshToken: res.refreshToken, user: this.toPublicProfile(res.user) };
   }
 
   // ---------------------------------------------------------------------------
@@ -308,10 +308,102 @@ export class LmsStore {
       throw new LmsHttpError(400, 'Email address and 6-digit verification code are required.');
     }
     const res = await this.repo.verifyStudentEmail(email, code);
-    return { token: res.token, user: this.toPublicProfile(res.user) };
+    return { token: res.token, refreshToken: res.refreshToken, user: this.toPublicProfile(res.user) };
   }
 
-  public async login(emailRaw: string, password: string) {
+  public async loginStudent(identifierRaw: string, password: string) {
+    const identifier = (identifierRaw || '').trim();
+    if (!identifier || !password) {
+      throw new LmsHttpError(
+        400,
+        'University Roll Number or Email and password are required.'
+      );
+    }
+
+    let email = identifier.toLowerCase();
+    if (!identifier.includes('@')) {
+      const resolved = await this.repo.findStudentLoginEmailByRoll(identifier);
+      if (!resolved) {
+        throw new LmsHttpError(401, 'Invalid roll number/email or password.');
+      }
+      email = resolved;
+    }
+
+    let res: { token: string; refreshToken?: string; user: StoredProfileRecord };
+    try {
+      res = await this.repo.loginWithPassword(email, password, {
+        allowFacultyEnvBootstrap: false,
+      });
+    } catch (err) {
+      if (err instanceof LmsHttpError && err.status === 401) {
+        throw new LmsHttpError(401, 'Invalid roll number/email or password.');
+      }
+      throw err;
+    }
+
+    if (res.user.role !== 'student') {
+      throw new LmsHttpError(
+        403,
+        'Faculty and administrator accounts must sign in through the dedicated Faculty Login portal.'
+      );
+    }
+
+    const hasActiveEnrollment = res.user.enrollments.some(
+      (e) => e.status === 'active' && (e.courseCode === 'CSE407' || e.courseCode === 'CSE407P')
+    );
+    if (!hasActiveEnrollment) {
+      throw new LmsHttpError(
+        403,
+        'No active course enrollment was found for your student account. Please contact your instructor.'
+      );
+    }
+
+    return {
+      token: res.token,
+      refreshToken: res.refreshToken,
+      user: this.toPublicProfile(res.user),
+    };
+  }
+
+  public async loginFaculty(emailRaw: string, password: string) {
+    const email = (emailRaw || '').trim().toLowerCase();
+    if (!email || !email.includes('@') || !password) {
+      throw new LmsHttpError(400, 'Institutional email address and password are required.');
+    }
+
+    let res: { token: string; refreshToken?: string; user: StoredProfileRecord };
+    try {
+      res = await this.repo.loginWithPassword(email, password, {
+        allowFacultyEnvBootstrap: true,
+      });
+    } catch (err) {
+      if (err instanceof LmsHttpError && err.status === 401) {
+        throw new LmsHttpError(401, 'Invalid institutional email or password.');
+      }
+      throw err;
+    }
+
+    if (res.user.role !== 'faculty' && res.user.role !== 'admin') {
+      throw new LmsHttpError(
+        403,
+        'Access denied: Faculty or Administrator privileges are required for this portal.'
+      );
+    }
+
+    return {
+      token: res.token,
+      refreshToken: res.refreshToken,
+      user: this.toPublicProfile(res.user),
+    };
+  }
+
+  public async login(emailRaw: string, password: string, portal?: 'student' | 'faculty') {
+    if (portal === 'student') {
+      return this.loginStudent(emailRaw, password);
+    }
+    if (portal === 'faculty') {
+      return this.loginFaculty(emailRaw, password);
+    }
     const email = (emailRaw || '').trim().toLowerCase();
     if (!email || !password) {
       throw new LmsHttpError(
@@ -319,8 +411,29 @@ export class LmsStore {
         'Email and password are required. Roll number alone is not a login credential.'
       );
     }
-    const res = await this.repo.loginWithPassword(email, password);
-    return { token: res.token, user: this.toPublicProfile(res.user) };
+    const res = await this.repo.loginWithPassword(email, password, {
+      allowFacultyEnvBootstrap: true,
+    });
+    return { token: res.token, refreshToken: res.refreshToken, user: this.toPublicProfile(res.user) };
+  }
+
+  public async requestPasswordReset(emailRaw: string, redirectTo?: string) {
+    const email = (emailRaw || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      throw new LmsHttpError(400, 'Please enter a valid registered email address.');
+    }
+    await this.repo.requestPasswordReset(email, redirectTo);
+    return {
+      message:
+        'If an active account is registered with that email address, password reset instructions have been sent.',
+    };
+  }
+
+  public async refreshSession(refreshToken: string) {
+    if (!refreshToken || typeof this.repo.refreshAuthSession !== 'function') {
+      return null;
+    }
+    return this.repo.refreshAuthSession(refreshToken);
   }
 
   public async logout(token: string) {

@@ -181,18 +181,25 @@ export class LmsApiError extends Error {
   }
 }
 
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setLmsUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler;
+}
+
 async function requestJson<T>(
   path: string,
   options: {
     method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     token?: string | null;
     body?: unknown;
+    skipUnauthorizedNotify?: boolean;
   } = {}
 ): Promise<T> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
   };
-  if (options.token) {
+  if (options.token && options.token !== 'cookie-session') {
     headers.Authorization = `Bearer ${options.token}`;
   }
   if (options.body !== undefined) {
@@ -202,11 +209,15 @@ async function requestJson<T>(
   const res = await fetch(`/api/lms${path}`, {
     method: options.method ?? 'GET',
     headers,
+    credentials: 'include',
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 401 && !options.skipUnauthorizedNotify && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
     throw new LmsApiError(res.status, data?.error || `Request failed (${res.status})`);
   }
   return data as T;
@@ -225,6 +236,7 @@ export const lmsApi = {
     requestJson<{ success: true; token: string; user: LmsUserProfile }>('/auth/faculty-claim', {
       method: 'POST',
       body: payload,
+      skipUnauthorizedNotify: true,
     }),
 
   registerStudent: (payload: {
@@ -249,19 +261,49 @@ export const lmsApi = {
     requestJson<{ success: true; token: string; user: LmsUserProfile }>('/auth/verify-email', {
       method: 'POST',
       body: { email, code },
+      skipUnauthorizedNotify: true,
     }),
 
-  login: (email: string, password: string) =>
-    requestJson<{ success: true; token: string; user: LmsUserProfile }>('/auth/login', {
+  loginStudent: (identifier: string, password: string) =>
+    requestJson<{ success: true; token: string; user: LmsUserProfile }>('/auth/student/login', {
+      method: 'POST',
+      body: { identifier, password },
+      skipUnauthorizedNotify: true,
+    }),
+
+  loginFaculty: (email: string, password: string) =>
+    requestJson<{ success: true; token: string; user: LmsUserProfile }>('/auth/faculty/login', {
       method: 'POST',
       body: { email, password },
+      skipUnauthorizedNotify: true,
     }),
 
-  logout: (token: string) =>
-    requestJson<{ success: true }>('/auth/logout', { method: 'POST', token }),
+  login: (email: string, password: string, portal?: 'student' | 'faculty') =>
+    requestJson<{ success: true; token: string; user: LmsUserProfile }>('/auth/login', {
+      method: 'POST',
+      body: portal ? { email, password, portal } : { email, password },
+      skipUnauthorizedNotify: true,
+    }),
 
-  getMe: (token: string) =>
-    requestJson<{ success: true; user: LmsUserProfile }>('/auth/me', { token }),
+  requestPasswordReset: (email: string, portal: 'student' | 'faculty') =>
+    requestJson<{ success: true; message: string }>('/auth/forgot-password', {
+      method: 'POST',
+      body: { email, portal },
+      skipUnauthorizedNotify: true,
+    }),
+
+  logout: (token?: string | null) =>
+    requestJson<{ success: true }>('/auth/logout', {
+      method: 'POST',
+      token,
+      skipUnauthorizedNotify: true,
+    }),
+
+  getMe: (token?: string | null) =>
+    requestJson<{ success: true; user: LmsUserProfile }>('/auth/me', {
+      token,
+      skipUnauthorizedNotify: true,
+    }),
 
   // Protected course calendar, lectures, announcements, resources
   getTheoryCalendar: (token: string) =>

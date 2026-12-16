@@ -23,8 +23,81 @@ declare global {
   namespace Express {
     interface Request {
       lmsUser?: StoredProfileRecord;
+      lmsAuthToken?: string;
     }
   }
+}
+
+const SESSION_COOKIE_NAME = 'lms_session';
+const REFRESH_COOKIE_NAME = 'lms_refresh';
+
+function parseCookies(cookieHeader?: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!cookieHeader) return result;
+  for (const part of cookieHeader.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = part.slice(0, eqIdx).trim();
+    const rawVal = part.slice(eqIdx + 1).trim();
+    if (!key) continue;
+    try {
+      result[key] = decodeURIComponent(rawVal);
+    } catch {
+      result[key] = rawVal;
+    }
+  }
+  return result;
+}
+
+function isHttpsRequest(req: Request): boolean {
+  return (
+    req.secure ||
+    String(req.headers['x-forwarded-proto'] || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase() === 'https'
+  );
+}
+
+function setSessionCookies(
+  req: Request,
+  res: Response,
+  token: string,
+  refreshToken?: string
+) {
+  const secure = isHttpsRequest(req);
+  res.cookie(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    path: '/api/lms',
+    secure,
+    maxAge: 60 * 60 * 1000,
+  });
+  if (refreshToken) {
+    res.cookie(REFRESH_COOKIE_NAME, refreshToken, {
+      httpOnly: true,
+      sameSite: 'lax',
+      path: '/api/lms',
+      secure,
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+  }
+}
+
+function clearSessionCookies(req: Request, res: Response) {
+  const secure = isHttpsRequest(req);
+  res.clearCookie(SESSION_COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: 'lax',
+    path: '/api/lms',
+    secure,
+  });
+  res.clearCookie(REFRESH_COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: 'lax',
+    path: '/api/lms',
+    secure,
+  });
 }
 
 export function createLmsRouter(store: LmsStore = defaultStore): Router {
@@ -47,27 +120,70 @@ export function createLmsRouter(store: LmsStore = defaultStore): Router {
     });
   };
 
-  // Auth middleware
+  // Auth middleware (supports Authorization: Bearer OR HttpOnly session cookie)
   const requireAuth = async (req: Request, res: Response, next: NextFunction) => {
     const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    const cookies = parseCookies(req.headers.cookie);
+
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      try {
+        const token = authHeader.slice(7).trim();
+        const user = await store.authenticateBearer(authHeader);
+        if (!user) {
+          res.status(401).json({
+            success: false,
+            error: 'Authentication required. Please sign in with your verified student or faculty account.',
+          });
+          return;
+        }
+        req.lmsUser = user;
+        req.lmsAuthToken = token;
+        next();
+        return;
+      } catch (err) {
+        handleErr(res, err);
+        return;
+      }
+    }
+
+    const cookieToken = cookies[SESSION_COOKIE_NAME];
+    const refreshCookie = cookies[REFRESH_COOKIE_NAME];
+
+    if (!cookieToken && !refreshCookie) {
       res.status(401).json({
         success: false,
         error: 'Authentication required. Please sign in with your verified student or faculty account.',
       });
       return;
     }
+
     try {
-      const user = await store.authenticateBearer(authHeader);
-      if (!user) {
-        res.status(401).json({
-          success: false,
-          error: 'Authentication required. Please sign in with your verified student or faculty account.',
-        });
-        return;
+      if (cookieToken) {
+        const user = await store.authenticateBearer(`Bearer ${cookieToken}`);
+        if (user) {
+          req.lmsUser = user;
+          req.lmsAuthToken = cookieToken;
+          next();
+          return;
+        }
       }
-      req.lmsUser = user;
-      next();
+
+      if (refreshCookie) {
+        const refreshed = await store.refreshSession(refreshCookie);
+        if (refreshed) {
+          setSessionCookies(req, res, refreshed.token, refreshed.refreshToken);
+          req.lmsUser = refreshed.user;
+          req.lmsAuthToken = refreshed.token;
+          next();
+          return;
+        }
+      }
+
+      clearSessionCookies(req, res);
+      res.status(401).json({
+        success: false,
+        error: 'Your session has expired or is no longer active. Please sign in again.',
+      });
     } catch (err) {
       handleErr(res, err);
     }
@@ -110,7 +226,8 @@ export function createLmsRouter(store: LmsStore = defaultStore): Router {
         mobileNumber: String(req.body?.mobileNumber || ''),
         password: String(req.body?.password || ''),
       });
-      res.status(201).json({ success: true, ...result });
+      setSessionCookies(req, res, result.token, result.refreshToken);
+      res.status(201).json({ success: true, token: result.token, user: result.user });
     } catch (err) {
       handleErr(res, err);
     }
@@ -137,7 +254,32 @@ export function createLmsRouter(store: LmsStore = defaultStore): Router {
         String(req.body?.email || ''),
         String(req.body?.code || '')
       );
-      res.json({ success: true, ...result });
+      setSessionCookies(req, res, result.token, result.refreshToken);
+      res.json({ success: true, token: result.token, user: result.user });
+    } catch (err) {
+      handleErr(res, err);
+    }
+  });
+
+  router.post('/auth/student/login', async (req, res) => {
+    try {
+      const identifier = String(req.body?.identifier ?? req.body?.email ?? '');
+      const result = await store.loginStudent(identifier, String(req.body?.password || ''));
+      setSessionCookies(req, res, result.token, result.refreshToken);
+      res.json({ success: true, token: result.token, user: result.user });
+    } catch (err) {
+      handleErr(res, err);
+    }
+  });
+
+  router.post('/auth/faculty/login', async (req, res) => {
+    try {
+      const result = await store.loginFaculty(
+        String(req.body?.email || ''),
+        String(req.body?.password || '')
+      );
+      setSessionCookies(req, res, result.token, result.refreshToken);
+      res.json({ success: true, token: result.token, user: result.user });
     } catch (err) {
       handleErr(res, err);
     }
@@ -145,7 +287,27 @@ export function createLmsRouter(store: LmsStore = defaultStore): Router {
 
   router.post('/auth/login', async (req, res) => {
     try {
-      const result = await store.login(String(req.body?.email || ''), String(req.body?.password || ''));
+      const portalRaw = req.body?.portal;
+      const portal =
+        portalRaw === 'student' || portalRaw === 'faculty' ? portalRaw : undefined;
+      const identifier = String(req.body?.identifier ?? req.body?.email ?? '');
+      const result = await store.login(identifier, String(req.body?.password || ''), portal);
+      setSessionCookies(req, res, result.token, result.refreshToken);
+      res.json({ success: true, token: result.token, user: result.user });
+    } catch (err) {
+      handleErr(res, err);
+    }
+  });
+
+  router.post('/auth/forgot-password', async (req, res) => {
+    try {
+      const email = String(req.body?.email || '');
+      const portal = req.body?.portal === 'faculty' ? 'faculty' : 'student';
+      const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+      const redirectTo = originHeader
+        ? `${originHeader}/${portal}/login`
+        : undefined;
+      const result = await store.requestPasswordReset(email, redirectTo);
       res.json({ success: true, ...result });
     } catch (err) {
       handleErr(res, err);
@@ -154,10 +316,13 @@ export function createLmsRouter(store: LmsStore = defaultStore): Router {
 
   router.post('/auth/logout', requireAuth, async (req, res) => {
     try {
-      const token = req.headers.authorization?.slice(7).trim();
+      const token =
+        req.lmsAuthToken || req.headers.authorization?.slice(7).trim();
       if (token) await store.logout(token);
+      clearSessionCookies(req, res);
       res.json({ success: true });
     } catch (err) {
+      clearSessionCookies(req, res);
       handleErr(res, err);
     }
   });

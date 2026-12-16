@@ -8,7 +8,7 @@
  * - Signed-in students and faculty see their account-synced progress and direct course links.
  */
 
-import { ArrowRight, BookOpen, GraduationCap, Lock, LogIn } from 'lucide-react';
+import { ArrowRight, BookOpen, GraduationCap, Lock, ShieldCheck } from 'lucide-react';
 import { Container } from '../../components/common/Container';
 import { Card } from '../../components/common/Card';
 import { AcademicBreadcrumbs } from '../../components/academics/AcademicBreadcrumbs';
@@ -71,11 +71,11 @@ export function CoursesPage() {
               aria-labelledby="locked-portal-heading"
               className="rounded-xl border border-stone-200 bg-white p-6 sm:p-10 space-y-6"
             >
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
                 <div className="space-y-2.5 max-w-2xl">
                   <div className="inline-flex items-center gap-2 text-xs font-mono font-semibold uppercase tracking-wider text-amber-900 bg-amber-50 border border-amber-200 rounded px-2.5 py-1">
                     <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Enrolled Student &amp; Faculty Login Required</span>
+                    <span>Protected Student &amp; Faculty Access</span>
                   </div>
                   <h2
                     id="locked-portal-heading"
@@ -84,17 +84,26 @@ export function CoursesPage() {
                     CSE407 (Theory) &amp; CSE407P (Laboratory) Portal
                   </h2>
                   <p className="text-sm text-stone-600 leading-relaxed">
-                    To protect course study materials, view-only presentations, personal revision notes, and student assessment records, all detailed course content requires signing in with a roster-verified student account or faculty credentials.
+                    To protect course study materials, view-only presentations, personal revision notes, and student assessment records, please sign in through your designated portal. Enrolled students use Student Login; course faculty and administrators use Faculty Login.
                   </p>
                 </div>
 
-                <Link
-                  href="/academics/courses/login"
-                  className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-lg bg-stone-900 text-white text-sm font-medium hover:bg-stone-800 transition-colors shrink-0"
-                >
-                  <LogIn className="w-4 h-4" aria-hidden="true" />
-                  <span>Sign In / Activate Account</span>
-                </Link>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+                  <Link
+                    href="/student/login"
+                    className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-stone-900 text-white text-sm font-medium hover:bg-stone-800 transition-colors whitespace-nowrap"
+                  >
+                    <GraduationCap className="w-4 h-4" aria-hidden="true" />
+                    <span>Student Login</span>
+                  </Link>
+                  <Link
+                    href="/faculty/login"
+                    className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg border border-stone-300 bg-stone-50 text-stone-900 text-sm font-medium hover:bg-stone-100 transition-colors whitespace-nowrap"
+                  >
+                    <ShieldCheck className="w-4 h-4 text-stone-700" aria-hidden="true" />
+                    <span>Faculty Login</span>
+                  </Link>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-4 border-t border-stone-100">

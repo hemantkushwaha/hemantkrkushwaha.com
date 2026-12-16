@@ -409,6 +409,10 @@ async function runTests() {
     // =========================================================================
     const uiFilesToInspect = [
       'src/pages/academics/CourseLoginPage.tsx',
+      'src/pages/academics/StudentLoginPage.tsx',
+      'src/pages/academics/FacultyLoginPage.tsx',
+      'src/components/academics/genai/RequireCourseAuth.tsx',
+      'src/components/academics/genai/CourseSwitcherBar.tsx',
       'src/pages/academics/GenerativeAiAssessmentsPage.tsx',
       'src/pages/academics/FacultyPortalPage.tsx',
       'src/components/academics/genai/ProtectedDocumentViewer.tsx',

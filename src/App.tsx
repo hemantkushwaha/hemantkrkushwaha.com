@@ -15,6 +15,8 @@ import { TopicPage } from './pages/academics/TopicPage';
 import { BooksPage } from './pages/academics/BooksPage';
 import { CoursesPage } from './pages/academics/CoursesPage';
 import { CourseLoginPage } from './pages/academics/CourseLoginPage';
+import { StudentLoginPage } from './pages/academics/StudentLoginPage';
+import { FacultyLoginPage } from './pages/academics/FacultyLoginPage';
 import { GenerativeAiTheoryPage } from './pages/academics/GenerativeAiTheoryPage';
 import { GenerativeAiUnitPage } from './pages/academics/GenerativeAiUnitPage';
 import { GenerativeAiLecturePage } from './pages/academics/GenerativeAiLecturePage';
@@ -35,6 +37,15 @@ function PageRouter() {
     if (rawSlug) {
       return <ContentDetailPage slug={rawSlug} key={rawSlug} />;
     }
+  }
+
+  // Separate Dedicated LMS Login Entry Points
+  if (path === '/student/login') {
+    return <StudentLoginPage />;
+  }
+
+  if (path === '/faculty/login') {
+    return <FacultyLoginPage />;
   }
 
   // Academic Courses & Protected Generative AI Learning Hub hierarchy

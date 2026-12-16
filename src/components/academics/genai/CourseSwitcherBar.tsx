@@ -20,9 +20,13 @@ import { useLmsAuth } from '../../../context/LmsAuthContext';
 
 interface CourseSwitcherBarProps {
   active: 'hub' | 'theory' | 'lab' | 'assessments' | 'faculty';
+  hideAuthLinksWhenSignedOut?: boolean;
 }
 
-export function CourseSwitcherBar({ active }: CourseSwitcherBarProps) {
+export function CourseSwitcherBar({
+  active,
+  hideAuthLinksWhenSignedOut = false,
+}: CourseSwitcherBarProps) {
   const { isAuthenticated, isFaculty, user, logout } = useLmsAuth();
   const { navigate } = useRouter();
 
@@ -40,7 +44,7 @@ export function CourseSwitcherBar({ active }: CourseSwitcherBarProps) {
   };
 
   return (
-    <div className="flex flex-col items-start lg:items-end gap-2.5">
+    <div className="flex flex-col items-start lg:items-end gap-2">
       <nav
         aria-label="Generative AI course switcher"
         className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-stone-100 border border-stone-200/90"
@@ -87,30 +91,30 @@ export function CourseSwitcherBar({ active }: CourseSwitcherBarProps) {
             <span>Sign Out</span>
           </button>
         </div>
-      ) : (
+      ) : !hideAuthLinksWhenSignedOut ? (
         <div
-          aria-label="Separate portal sign-in links"
-          className="flex flex-wrap items-center gap-2 sm:gap-3 text-xs"
+          aria-label="Portal sign-in links"
+          className="flex flex-wrap items-center gap-2.5 text-xs text-stone-600"
         >
           <Link
             href="/student/login"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-stone-300 bg-white font-medium text-stone-900 hover:bg-stone-100 transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 font-medium text-stone-800 hover:text-stone-950 transition-colors whitespace-nowrap"
           >
-            <GraduationCap className="w-3.5 h-3.5 text-stone-700" aria-hidden="true" />
+            <GraduationCap className="w-3.5 h-3.5 text-stone-600" aria-hidden="true" />
             <span>Student Login</span>
           </Link>
-          <span className="hidden sm:inline text-stone-300" aria-hidden="true">
-            |
+          <span className="text-stone-300" aria-hidden="true">
+            &middot;
           </span>
           <Link
             href="/faculty/login"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-stone-300 bg-stone-50 font-medium text-stone-800 hover:bg-stone-200/70 transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 font-medium text-stone-700 hover:text-stone-950 transition-colors whitespace-nowrap"
           >
-            <ShieldCheck className="w-3.5 h-3.5 text-stone-700" aria-hidden="true" />
+            <ShieldCheck className="w-3.5 h-3.5 text-stone-600" aria-hidden="true" />
             <span>Faculty Login</span>
           </Link>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

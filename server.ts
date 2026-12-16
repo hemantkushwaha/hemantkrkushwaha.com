@@ -8,6 +8,7 @@ import automationRouter from './src/server/routes/automationRoutes.js';
 import { googleAuthRouter } from './src/server/routes/googleAuthRoutes.js';
 import googleDriveRouter from './src/server/routes/googleDriveRoutes.js';
 import { visitorRouter } from './src/server/routes/visitorRoutes.js';
+import { lmsRouter } from './src/server/routes/lmsRoutes.js';
 
 async function startServer() {
   const app = express();
@@ -66,6 +67,9 @@ async function startServer() {
 
   // Step 28: Real Website Visitor Counter API
   app.use('/api/visits', visitorRouter);
+
+  // Secure Generative AI Learning Hub LMS API (Auth, RBAC, Calendar, View-Only Resources, Assessments)
+  app.use('/api/lms', lmsRouter);
 
   // Vite middleware for development or static serving for production
   if (process.env.NODE_ENV !== 'production') {

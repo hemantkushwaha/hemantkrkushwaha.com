@@ -1,30 +1,26 @@
 /**
- * Separate Generative AI Laboratory Workspace (CSE407P)
+ * Protected Separate Generative AI Laboratory Workspace (CSE407P)
  * Route: /academics/courses/generative-ai-lab
  *
- * Strictly separated from CSE407 Theory metadata, CO-PO matrix, and rubrics.
- * Covers:
- * - Lab Metadata (CSE407P, 0-0-2-1, Semester 6th, Section A1)
- * - Student Lab Progress Dashboard (15 planned sessions, saved in localStorage)
- * - All 15 Planned Lab Sessions with status toggle & personal observations/revision notes
- * - Official 12-Week Practical Syllabus
- * - Equipment / Software Requirements (10 items) & Lab Manual placeholder
- * - General Safety Instructions (8 Do's & 8 Don'ts)
- * - Lab Assessment Rubric (preserving BOTH "Laboratory 100%" & "60% Internal / 40% External"
- *   and flagging the legacy Tableau wording for faculty verification)
- * - Separate Lab CO-PO / PSO Mapping Matrix
- * - 5 Beyond-Syllabus / Innovative Experiments
+ * Protected behind RequireCourseAuth(CSE407P).
+ * Integrates:
+ * - IST Calendar unlock state for all 15 planned lab sessions
+ * - Separate Lab Practical Assessments (15 sessions) + Optional Lab Capstone Assessment
+ * - Account-synced Lab Observations & Viva Revision Notes
+ * - Official 12-Week Syllabus, Equipment, Safety Do's/Don'ts, Rubric & Lab CO-PO Matrix
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
   Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Cpu,
-  HardDrive,
+  Lock,
+  Play,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -35,6 +31,8 @@ import { CourseSwitcherBar } from '../../components/academics/genai/CourseSwitch
 import { StatusBadge, StatusSelector } from '../../components/academics/genai/StatusControl';
 import { CoPoMatrixTable } from '../../components/academics/genai/OutcomesAndAssessmentSection';
 import { ResourceRow } from '../../components/academics/genai/ResourceRow';
+import { RequireCourseAuth } from '../../components/academics/genai/RequireCourseAuth';
+import { AssessmentRunner } from '../../components/academics/genai/AssessmentRunner';
 import {
   LAB_BEYOND_SYLLABUS,
   LAB_COURSE_METADATA,
@@ -48,22 +46,47 @@ import {
 } from '../../data/generativeAiLabData';
 import { getResourcesByType } from '../../data/generativeAiResources';
 import { useCourseProgress } from '../../hooks/useCourseProgress';
+import { useLmsAuth } from '../../context/LmsAuthContext';
+import {
+  lmsApi,
+  type LmsLabSessionCalendarItem,
+  type LmsMyAssessmentsDashboard,
+} from '../../lib/lmsApi';
 import { usePageMetadata } from '../../hooks/usePageMetadata';
 
 type LabTab = 'sessions' | 'syllabus' | 'equipment' | 'rubric' | 'beyond';
 
-export function GenerativeAiLabPage() {
-  usePageMetadata({
-    title: 'CSE407P Generative AI Lab | Academics | Hemant Kumar Kushwaha',
-    description:
-      'Dedicated laboratory workspace for CSE407P Generative AI Lab — 12-week syllabus, 15 planned sessions, equipment list, safety guide, CO-PO matrix, and 5 beyond-syllabus experiments.',
-  });
-
+function GenerativeAiLabContent() {
+  const { token } = useLmsAuth();
   const { labMetrics, getLabRecord, setLabStatus, setLabNotes } = useCourseProgress();
   const [activeTab, setActiveTab] = useState<LabTab>('sessions');
   const [expandedLab, setExpandedLab] = useState<number | null>(1);
 
+  const [labCalendar, setLabCalendar] = useState<Map<number, LmsLabSessionCalendarItem>>(new Map());
+  const [labAssessments, setLabAssessments] = useState<LmsMyAssessmentsDashboard['labAssessments']>(
+    []
+  );
+  const [activeTestId, setActiveTestId] = useState<string | null>(null);
+
   const labResources = getResourcesByType('lab_manual');
+
+  const loadLabState = () => {
+    if (!token) return;
+    Promise.all([lmsApi.getLabCalendar(token), lmsApi.getMyAssessments(token)])
+      .then(([calRes, assessRes]) => {
+        const m = new Map<number, LmsLabSessionCalendarItem>();
+        for (const s of calRes.sessions) m.set(s.labNumber, s);
+        setLabCalendar(m);
+        setLabAssessments(assessRes.labAssessments);
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadLabState();
+  }, [token]);
+
+  const capstoneAssessment = labAssessments.find((a) => a.testId === 'cse407p-capstone') ?? null;
 
   const breadcrumbs = [
     { label: 'Academics', href: '/academics' },
@@ -85,7 +108,6 @@ export function GenerativeAiLabPage() {
 
   return (
     <div className="space-y-12 pb-20">
-      {/* Header */}
       <header className="border-b border-stone-200/80 bg-stone-100/40 py-10 sm:py-12">
         <Container size="xl">
           <div className="space-y-5">
@@ -113,7 +135,7 @@ export function GenerativeAiLabPage() {
 
                 <p className="text-sm sm:text-base text-stone-600 leading-relaxed">
                   {LAB_COURSE_METADATA.program} &middot; {LAB_COURSE_METADATA.facultyName} (
-                  {LAB_COURSE_METADATA.facultyDesignation}) &middot; Hands-on practical workspace kept separate from CSE407 Theory.
+                  {LAB_COURSE_METADATA.facultyDesignation}) &middot; Hands-on practical workspace and practical assessments kept separate from CSE407 Theory.
                 </p>
               </div>
 
@@ -125,7 +147,7 @@ export function GenerativeAiLabPage() {
 
       <Container size="xl">
         <div className="space-y-10">
-          {/* Student Lab Progress Overview */}
+          {/* Student Lab Progress + Optional Capstone Card */}
           <section className="rounded-xl border border-stone-200 bg-white p-5 sm:p-6 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -133,12 +155,12 @@ export function GenerativeAiLabPage() {
                   Your Laboratory Progress (CSE407P)
                 </h2>
                 <p className="text-xs sm:text-sm text-stone-600 mt-0.5">
-                  Track each practical experiment and record your observations &amp; model outputs locally.
+                  Track each practical experiment, record private observations, and complete session practical evaluations.
                 </p>
               </div>
-              <span className="inline-flex items-center gap-1.5 text-xs text-stone-600 bg-stone-100 border border-stone-200 rounded-md px-3 py-1.5 self-start sm:self-auto">
-                <HardDrive className="w-3.5 h-3.5 text-stone-500" aria-hidden="true" />
-                <span>Saved locally in this browser</span>
+              <span className="inline-flex items-center gap-1.5 text-xs text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-md px-3 py-1.5 self-start sm:self-auto">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                <span>Synced to your verified student account</span>
               </span>
             </div>
 
@@ -146,7 +168,10 @@ export function GenerativeAiLabPage() {
               {[
                 { label: 'Planned Sessions', value: String(labMetrics.totalLabs) },
                 { label: 'Completed', value: String(labMetrics.studiedCount) },
-                { label: 'In Progress / Revise', value: String(labMetrics.inProgressCount + labMetrics.needsRevisionCount) },
+                {
+                  label: 'In Progress / Revise',
+                  value: String(labMetrics.inProgressCount + labMetrics.needsRevisionCount),
+                },
                 { label: 'Lab Progress', value: `${labMetrics.progressPercent}%` },
               ].map((stat) => (
                 <div key={stat.label} className="rounded-lg bg-stone-50 border border-stone-200/70 p-3.5">
@@ -158,21 +183,47 @@ export function GenerativeAiLabPage() {
               ))}
             </div>
 
-            <div className="space-y-2">
-              <div className="h-2 w-full rounded-full bg-stone-100 overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-stone-900 transition-all duration-300"
-                  style={{ width: `${labMetrics.progressPercent}%` }}
-                />
-              </div>
-              {labMetrics.nextLab && (
-                <p className="text-xs text-stone-600">
-                  <strong className="font-medium text-stone-900">Up Next in Lab:</strong> Lab{' '}
-                  {labMetrics.nextLab.labNumber} (Planned {labMetrics.nextLab.plannedDate}) &mdash;{' '}
-                  {labMetrics.nextLab.experimentTitle}
-                </p>
-              )}
+            <div className="h-2 w-full rounded-full bg-stone-100 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-stone-900 transition-all duration-300"
+                style={{ width: `${labMetrics.progressPercent}%` }}
+              />
             </div>
+
+            {/* Optional Lab Capstone Evaluation Bar */}
+            {capstoneAssessment && (
+              <div className="rounded-lg bg-stone-50 border border-stone-200 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-1.5 text-xs font-mono font-semibold text-stone-900">
+                    <Award className="w-4 h-4 text-stone-700" aria-hidden="true" />
+                    <span>{capstoneAssessment.title}</span>
+                  </div>
+                  <p className="text-xs text-stone-600">
+                    Optional practical capstone evaluation covering end-to-end model building, evaluation, and responsible deployment.
+                  </p>
+                </div>
+                {capstoneAssessment.status === 'available' ||
+                capstoneAssessment.status === 'completed' ? (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTestId(capstoneAssessment.testId)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-stone-900 text-white text-xs font-medium hover:bg-stone-800 cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {capstoneAssessment.status === 'completed'
+                        ? `Retake (${capstoneAssessment.bestPercentage}%)`
+                        : 'Start Lab Capstone'}
+                    </span>
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-xs font-mono text-stone-500">
+                    <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Pending Faculty Approval</span>
+                  </span>
+                )}
+              </div>
+            )}
           </section>
 
           {/* Workspace Tabs */}
@@ -219,18 +270,24 @@ export function GenerativeAiLabPage() {
                   Planned Laboratory Sessions (15 Sessions)
                 </h2>
                 <span className="text-xs font-mono text-stone-500">
-                  Planned Schedule &middot; Actual dates not yet recorded
+                  Asia/Kolkata IST Calendar &middot; Separate Lab Assessments
                 </span>
               </div>
 
               <div className="space-y-3">
                 {LAB_SESSIONS.map((session) => {
                   const rec = getLabRecord(session.labNumber);
+                  const cal = labCalendar.get(session.labNumber);
+                  const isUnlocked = cal ? cal.isUnlocked : false;
+                  const labAssess = labAssessments.find((a) => a.labNumber === session.labNumber);
                   const isOpen = expandedLab === session.labNumber;
+
                   return (
                     <article
                       key={session.labNumber}
-                      className="rounded-xl border border-stone-200 bg-white overflow-hidden"
+                      className={`rounded-xl border bg-white overflow-hidden ${
+                        isUnlocked ? 'border-stone-200' : 'border-stone-200 bg-stone-50/60 opacity-90'
+                      }`}
                     >
                       <div className="p-4 sm:p-5 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -244,10 +301,15 @@ export function GenerativeAiLabPage() {
                             <span>Unit {session.unitLabel}</span>
                             <span aria-hidden="true">&middot;</span>
                             <span>{session.coMapped}</span>
-                            <span aria-hidden="true">&middot;</span>
-                            <span>
-                              Bloom&apos;s {session.bloomsLevel} ({session.bloomsLabel})
-                            </span>
+                            {!isUnlocked && (
+                              <>
+                                <span aria-hidden="true">&middot;</span>
+                                <span className="inline-flex items-center gap-1 text-amber-800 font-semibold">
+                                  <Lock className="w-3 h-3" aria-hidden="true" />
+                                  Upcoming · Locked
+                                </span>
+                              </>
+                            )}
                           </div>
                           <StatusBadge status={rec.status} />
                         </div>
@@ -261,44 +323,73 @@ export function GenerativeAiLabPage() {
                             <Calendar className="w-3.5 h-3.5 text-stone-400" aria-hidden="true" />
                             <span>Planned: {session.plannedDate}</span>
                           </span>
-                          <span className="text-stone-400">
-                            Actual: {session.actualDate ?? 'Not yet recorded'}
+                          <span className="text-stone-500">
+                            Actual: {cal?.actualDateISO ?? 'Not yet recorded'}
                           </span>
                           <span>Tools: {session.toolsSuggested.join(', ')}</span>
                         </div>
 
-                        {session.sourceNote && (
-                          <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200/80 rounded px-2.5 py-1 inline-block">
-                            {session.sourceNote}
-                          </p>
-                        )}
-
                         <div className="pt-3 border-t border-stone-100 flex flex-wrap items-center justify-between gap-3">
-                          <StatusSelector
-                            compact
-                            status={rec.status}
-                            onChange={(next) => setLabStatus(session.labNumber, next)}
-                          />
-
-                          <button
-                            type="button"
-                            onClick={() => setExpandedLab(isOpen ? null : session.labNumber)}
-                            aria-expanded={isOpen}
-                            className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-800 hover:text-stone-950 cursor-pointer"
-                          >
-                            <span>
-                              {isOpen ? 'Hide Observations & Notes' : 'Observations & Notes'}
-                            </span>
-                            {isOpen ? (
-                              <ChevronUp className="w-4 h-4" aria-hidden="true" />
+                          <div className="flex flex-wrap items-center gap-2">
+                            {isUnlocked ? (
+                              <StatusSelector
+                                compact
+                                status={rec.status}
+                                onChange={(next) => setLabStatus(session.labNumber, next)}
+                              />
                             ) : (
-                              <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                              <span className="text-xs font-mono text-stone-500">
+                                Unlocks on {cal?.effectiveReleaseDateISO ?? session.plannedDate} (IST)
+                              </span>
                             )}
-                          </button>
+
+                            {labAssess &&
+                            (labAssess.status === 'available' || labAssess.status === 'completed') ? (
+                              <button
+                                type="button"
+                                onClick={() => setActiveTestId(labAssess.testId)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-stone-900 text-white text-xs font-medium hover:bg-stone-800 cursor-pointer"
+                              >
+                                <Play className="w-3 h-3" aria-hidden="true" />
+                                <span>
+                                  {labAssess.status === 'completed'
+                                    ? `Lab Check (${labAssess.bestPercentage}%)`
+                                    : 'Practical Check'}
+                                </span>
+                              </button>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-mono text-stone-500 px-2 py-1 rounded bg-stone-100">
+                                <Lock className="w-3 h-3" aria-hidden="true" />
+                                <span>
+                                  {labAssess?.status === 'awaiting_faculty_approval'
+                                    ? 'Assessment Pending Approval'
+                                    : 'Assessment Locked'}
+                                </span>
+                              </span>
+                            )}
+                          </div>
+
+                          {isUnlocked && (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedLab(isOpen ? null : session.labNumber)}
+                              aria-expanded={isOpen}
+                              className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-800 hover:text-stone-950 cursor-pointer"
+                            >
+                              <span>
+                                {isOpen ? 'Hide Observations & Notes' : 'Observations & Notes'}
+                              </span>
+                              {isOpen ? (
+                                <ChevronUp className="w-4 h-4" aria-hidden="true" />
+                              ) : (
+                                <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                              )}
+                            </button>
+                          )}
                         </div>
                       </div>
 
-                      {isOpen && (
+                      {isUnlocked && isOpen && (
                         <div className="bg-stone-50/70 border-t border-stone-200/80 p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
                           <label className="block space-y-1.5">
                             <span className="text-xs font-medium text-stone-800">
@@ -311,7 +402,7 @@ export function GenerativeAiLabPage() {
                                 setLabNotes(session.labNumber, { observations: e.target.value })
                               }
                               placeholder="Record hyperparameters, loss curves, generated outputs, or setup notes..."
-                              className="w-full rounded-lg border border-stone-200 bg-white p-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-stone-400"
+                              className="w-full rounded-lg border border-stone-200 bg-white p-2.5 text-sm text-stone-900 focus:outline-none focus:border-stone-400"
                             />
                           </label>
                           <label className="block space-y-1.5">
@@ -325,7 +416,7 @@ export function GenerativeAiLabPage() {
                                 setLabNotes(session.labNumber, { revisionNotes: e.target.value })
                               }
                               placeholder="Questions to review before lab viva or practical exam..."
-                              className="w-full rounded-lg border border-stone-200 bg-white p-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-stone-400"
+                              className="w-full rounded-lg border border-stone-200 bg-white p-2.5 text-sm text-stone-900 focus:outline-none focus:border-stone-400"
                             />
                           </label>
                         </div>
@@ -375,17 +466,15 @@ export function GenerativeAiLabPage() {
           {/* TAB 3: EQUIPMENT, SOFTWARE & SAFETY */}
           {activeTab === 'equipment' && (
             <div className="space-y-10">
-              {/* Lab Manual Placeholder */}
               <section className="space-y-3">
                 <h2 className="font-serif text-2xl font-medium text-stone-950">
                   Lab Manuals &amp; Starter Notebooks
                 </h2>
                 {labResources.map((r) => (
-                  <ResourceRow key={r.id} resource={r} />
+                  <ResourceRow key={r.id} resource={r} scopeBadge="Course Resource" />
                 ))}
               </section>
 
-              {/* Equipment / Software Table */}
               <section className="space-y-4">
                 <h2 className="font-serif text-2xl font-medium text-stone-950 flex items-center gap-2">
                   <Cpu className="w-5 h-5 text-stone-600" aria-hidden="true" />
@@ -419,7 +508,6 @@ export function GenerativeAiLabPage() {
                 </div>
               </section>
 
-              {/* Safety Instructions: Do's & Don'ts */}
               <section className="space-y-4">
                 <h2 className="font-serif text-2xl font-medium text-stone-950">
                   General Laboratory Safety Instructions (Section 10)
@@ -474,7 +562,6 @@ export function GenerativeAiLabPage() {
           {/* TAB 4: SEPARATE LAB CO-PO MATRIX & ASSESSMENT RUBRIC */}
           {activeTab === 'rubric' && (
             <div className="space-y-10">
-              {/* Lab Assessment Scheme & Faculty Verification Callout */}
               <section className="space-y-4">
                 <h2 className="font-serif text-2xl font-medium text-stone-950">
                   Laboratory Assessment Scheme &amp; Rubric (CSE407P)
@@ -529,7 +616,6 @@ export function GenerativeAiLabPage() {
                 </div>
               </section>
 
-              {/* Separate Lab CO-PO/PSO Matrix */}
               <section className="space-y-3">
                 <div className="rounded-lg bg-stone-50 border border-stone-200 p-3.5 text-xs text-stone-600">
                   <strong>Note on Lab Course Outcomes:</strong> The CSE407P Lab Course File publishes the CO1–CO5 articulation matrix below (p. 9) without separate written CO statement descriptions. Formal lab CO text is pending faculty addition.
@@ -582,6 +668,28 @@ export function GenerativeAiLabPage() {
           )}
         </div>
       </Container>
+
+      {activeTestId && (
+        <AssessmentRunner
+          testId={activeTestId}
+          onClose={() => setActiveTestId(null)}
+          onSubmitted={() => loadLabState()}
+        />
+      )}
     </div>
+  );
+}
+
+export function GenerativeAiLabPage() {
+  usePageMetadata({
+    title: 'CSE407P Generative AI Lab | Academics | Hemant Kumar Kushwaha',
+    description:
+      'Protected laboratory workspace for CSE407P Generative AI Lab — 15 IST-scheduled sessions, practical assessments, equipment, safety guide, and lab CO-PO matrix.',
+  });
+
+  return (
+    <RequireCourseAuth courseCode="CSE407P">
+      <GenerativeAiLabContent />
+    </RequireCourseAuth>
   );
 }

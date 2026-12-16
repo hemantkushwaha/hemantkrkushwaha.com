@@ -1,24 +1,27 @@
 /**
- * Generative AI — Theory Course Space (CSE407)
+ * Protected Generative AI — Theory Course Space (CSE407)
  * Route: /academics/courses/generative-ai
  *
- * Includes:
- * 1. Authoritative CSE407 course header & switcher bar
- * 2. Student-Centric Learning Dashboard ("Your Generative AI Learning Journey")
- * 3. Interactive 45-Lecture & 5-Unit Plan Browser (filter by unit, status, search)
- * 4. Complete Course Resources Hub (all 11 categories)
+ * Strictly protected behind RequireCourseAuth(CSE407).
+ * Integrates:
+ * 1. Authenticated Learning Dashboard + Official IST "What's Next?"
+ * 2. Official Asia/Kolkata Calendar & Faculty Announcements
+ * 3. Interactive 45-Lecture & 5-Unit Plan Browser (with IST unlock states & view-only viewer)
+ * 4. Complete View-Only Course Resources Hub
  * 5. Outcomes, CO-PO/PSO Matrix, Assessment Plan & Teaching Practices
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Search } from 'lucide-react';
 import { Container } from '../../components/common/Container';
 import { AcademicBreadcrumbs } from '../../components/academics/AcademicBreadcrumbs';
 import { CourseSwitcherBar } from '../../components/academics/genai/CourseSwitcherBar';
 import { LearningDashboard } from '../../components/academics/genai/LearningDashboard';
+import { CourseCalendarView } from '../../components/academics/genai/CourseCalendarView';
 import { LectureRowCard } from '../../components/academics/genai/LectureRowCard';
 import { CourseResourcesHub } from '../../components/academics/genai/CourseResourcesHub';
 import { TheoryAcademicReferenceSection } from '../../components/academics/genai/OutcomesAndAssessmentSection';
+import { RequireCourseAuth } from '../../components/academics/genai/RequireCourseAuth';
 import {
   INNOVATIVE_TEACHING_PRACTICES,
   THEORY_ASSESSMENT_PLAN,
@@ -30,28 +33,48 @@ import {
   THEORY_UNITS,
 } from '../../data/generativeAiTheoryData';
 import { useCourseProgress } from '../../hooks/useCourseProgress';
+import { useLmsAuth } from '../../context/LmsAuthContext';
+import { lmsApi, type LmsTheoryCalendarResponse } from '../../lib/lmsApi';
+import type { FacultyAnnouncement, LectureCalendarEntry } from '../../types/lms';
 import type { LectureStatus } from '../../types/generativeAiCourse';
 import { Link } from '../../router/RouterContext';
 import { usePageMetadata } from '../../hooks/usePageMetadata';
 
-export function GenerativeAiTheoryPage() {
-  usePageMetadata({
-    title: 'CSE407 Generative AI (Theory) | Hemant Kumar Kushwaha',
-    description:
-      'Interactive Learning Hub for CSE407 Generative AI (Theory) — 5 syllabus units, 45 planned lectures, verified lecture notes, slide decks, assignments, quizzes, and exam archives.',
-  });
+function GenerativeAiTheoryContent() {
+  const { token } = useLmsAuth();
+  const { theoryMetrics, labMetrics, getLectureStatus, setLectureStatus } = useCourseProgress();
 
-  const {
-    theoryMetrics,
-    labMetrics,
-    getLectureStatus,
-    setLectureStatus,
-    resetProgress,
-  } = useCourseProgress();
-
+  const [calendarData, setCalendarData] = useState<LmsTheoryCalendarResponse | null>(null);
+  const [announcements, setAnnouncements] = useState<FacultyAnnouncement[]>([]);
   const [selectedUnit, setSelectedUnit] = useState<number | 'all'>('all');
   const [selectedStatus, setSelectedStatus] = useState<LectureStatus | 'all'>('all');
   const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    if (!token) return;
+    Promise.all([lmsApi.getTheoryCalendar(token), lmsApi.getAnnouncements(token, 'CSE407')])
+      .then(([calRes, annRes]) => {
+        if (active) {
+          setCalendarData(calRes);
+          setAnnouncements(annRes.announcements);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [token]);
+
+  const calendarByLecture = useMemo(() => {
+    const map = new Map<number, LectureCalendarEntry>();
+    if (calendarData) {
+      for (const l of calendarData.lectures) {
+        map.set(l.lectureNumber, l);
+      }
+    }
+    return map;
+  }, [calendarData]);
 
   const filteredLectures = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -73,9 +96,12 @@ export function GenerativeAiTheoryPage() {
     { label: 'Generative AI (CSE407)', href: '/academics/courses/generative-ai', isCurrent: true },
   ];
 
+  const officialNextNum =
+    calendarData?.whatsNext.currentLecture?.lectureNumber ??
+    calendarData?.whatsNext.nextLecture?.lectureNumber;
+
   return (
     <div className="space-y-12 sm:space-y-16 pb-20">
-      {/* Course Header */}
       <header className="border-b border-stone-200/80 bg-stone-100/40 py-10 sm:py-12">
         <Container size="xl">
           <div className="space-y-5">
@@ -111,45 +137,57 @@ export function GenerativeAiTheoryPage() {
               <CourseSwitcherBar active="theory" />
             </div>
 
-            {/* Section Jump Anchors */}
             <div className="pt-2 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs sm:text-sm font-medium border-t border-stone-200/70">
               <a href="#learning-journey-heading" className="text-stone-900 hover:text-stone-600 py-1">
                 Dashboard
+              </a>
+              <a href="#course-calendar" className="text-stone-700 hover:text-stone-950 py-1">
+                IST Calendar
               </a>
               <a href="#lecture-plan" className="text-stone-700 hover:text-stone-950 py-1">
                 All 45 Lectures
               </a>
               <a href="#course-resources" className="text-stone-700 hover:text-stone-950 py-1">
-                Course Resources
-              </a>
-              <a href="#outcomes-assessment" className="text-stone-700 hover:text-stone-950 py-1">
-                Outcomes &amp; Assessment
+                View-Only Resources
               </a>
               <Link
-                href="/academics/courses/generative-ai-lab"
-                className="text-stone-700 hover:text-stone-950 py-1 inline-flex items-center gap-1"
+                href="/academics/courses/generative-ai/assessments"
+                className="text-stone-900 hover:text-stone-600 py-1"
               >
-                <span>Switch to Lab (CSE407P)</span>
-                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                My Assessments
               </Link>
+              <a href="#outcomes-assessment" className="text-stone-700 hover:text-stone-950 py-1">
+                Outcomes &amp; Plan
+              </a>
             </div>
           </div>
         </Container>
       </header>
 
-      {/* Main Content */}
       <Container size="xl">
         <div className="space-y-16">
-          {/* 1. Student-Centric Learning Dashboard */}
+          {/* 1. Authenticated Learning Dashboard + Official IST What's Next */}
           <LearningDashboard
             theoryMetrics={theoryMetrics}
             labMetrics={labMetrics}
+            officialWhatsNext={calendarData?.whatsNext}
+            todayIST={calendarData?.todayIST}
             getLectureStatus={getLectureStatus}
             onSetLectureStatus={setLectureStatus}
-            onResetProgress={resetProgress}
           />
 
-          {/* 2. Interactive 45-Lecture & Unit-Wise Lesson Plan */}
+          {/* 2. IST Calendar View & Announcements */}
+          {calendarData && (
+            <CourseCalendarView
+              todayIST={calendarData.todayIST}
+              lectures={calendarData.lectures}
+              whatsNext={calendarData.whatsNext}
+              announcements={announcements}
+              getLectureStatus={getLectureStatus}
+            />
+          )}
+
+          {/* 3. Interactive 45-Lecture & Unit-Wise Lesson Plan */}
           <section id="lecture-plan" aria-labelledby="lecture-plan-heading" className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-stone-200">
               <div className="space-y-1">
@@ -160,7 +198,7 @@ export function GenerativeAiTheoryPage() {
                   Interactive Lesson Plan (45 Planned Lectures)
                 </h2>
                 <p className="text-sm text-stone-600">
-                  Filter by unit, study status, or keyword — or enter any dedicated Unit Workspace for syllabus descriptions and unit-scoped materials.
+                  Upcoming lectures remain locked until their Asia/Kolkata release date. Unlocked materials open strictly in View-Only mode.
                 </p>
               </div>
               <span className="font-mono text-xs text-stone-500 tabular-nums">
@@ -168,10 +206,8 @@ export function GenerativeAiTheoryPage() {
               </span>
             </div>
 
-            {/* Filters Bar */}
             <div className="rounded-xl border border-stone-200 bg-white p-4 space-y-4">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                {/* Unit Filter Tabs */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
@@ -200,7 +236,6 @@ export function GenerativeAiTheoryPage() {
                   ))}
                 </div>
 
-                {/* Search Input */}
                 <div className="relative w-full md:w-72">
                   <Search
                     className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -217,7 +252,6 @@ export function GenerativeAiTheoryPage() {
                 </div>
               </div>
 
-              {/* Status Filter */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-stone-100">
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   <span className="text-stone-500 mr-1">Status:</span>
@@ -257,7 +291,6 @@ export function GenerativeAiTheoryPage() {
               </div>
             </div>
 
-            {/* Lecture Cards List */}
             {filteredLectures.length === 0 ? (
               <div className="rounded-xl border border-dashed border-stone-300 bg-stone-50 p-8 text-center space-y-2">
                 <p className="text-sm font-medium text-stone-800">
@@ -281,19 +314,20 @@ export function GenerativeAiTheoryPage() {
                   <LectureRowCard
                     key={lecture.lectureNumber}
                     lecture={lecture}
+                    calendarEntry={calendarByLecture.get(lecture.lectureNumber)}
                     status={getLectureStatus(lecture.lectureNumber)}
                     onStatusChange={(next) => setLectureStatus(lecture.lectureNumber, next)}
-                    isNextUp={theoryMetrics.nextUpLecture?.lectureNumber === lecture.lectureNumber}
+                    isNextUp={officialNextNum === lecture.lectureNumber}
                   />
                 ))}
               </div>
             )}
           </section>
 
-          {/* 3. Complete Course Resources Hub */}
+          {/* 4. Complete View-Only Course Resources Hub */}
           <CourseResourcesHub />
 
-          {/* 4. Outcomes, CO-PO Matrix & Official Assessment Plan */}
+          {/* 5. Outcomes, CO-PO Matrix & Official Assessment Plan */}
           <TheoryAcademicReferenceSection
             objectives={THEORY_COURSE_OBJECTIVES}
             outcomes={THEORY_COURSE_OUTCOMES}
@@ -304,5 +338,19 @@ export function GenerativeAiTheoryPage() {
         </div>
       </Container>
     </div>
+  );
+}
+
+export function GenerativeAiTheoryPage() {
+  usePageMetadata({
+    title: 'CSE407 Generative AI (Theory) | Hemant Kumar Kushwaha',
+    description:
+      'Protected Interactive Learning Hub for CSE407 Generative AI (Theory) — IST calendar schedule, view-only lecture notes & slides, mandatory lecture & unit assessments.',
+  });
+
+  return (
+    <RequireCourseAuth courseCode="CSE407">
+      <GenerativeAiTheoryContent />
+    </RequireCourseAuth>
   );
 }

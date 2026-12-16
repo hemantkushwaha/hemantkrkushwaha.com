@@ -2,19 +2,20 @@
  * Courses & Subjects Hub Page
  * Route: /academics/courses
  *
- * Displays the Generative AI Interactive Learning Hub with two distinct course cards:
- *   Card A — Generative AI — Theory (CSE407, 3-0-0-3, Section A)
- *   Card B — Generative AI Lab (CSE407P, 0-0-2-1, Section A1)
- * plus a cross-link to other active lecture subjects under /academics/lectures.
+ * Security Rule:
+ * - Unauthenticated visitors see ONLY high-level course catalog cards (CSE407 & CSE407P)
+ *   with a mandatory Student / Faculty Sign In gate — ZERO notes, PPTs, tests, or internal links.
+ * - Signed-in students and faculty see their account-synced progress and direct course links.
  */
 
-import { ArrowRight, BookOpen, GraduationCap } from 'lucide-react';
+import { ArrowRight, BookOpen, GraduationCap, Lock, LogIn } from 'lucide-react';
 import { Container } from '../../components/common/Container';
 import { Card } from '../../components/common/Card';
 import { AcademicBreadcrumbs } from '../../components/academics/AcademicBreadcrumbs';
 import { CourseOverviewCards } from '../../components/academics/genai/CourseOverviewCards';
 import { CourseSwitcherBar } from '../../components/academics/genai/CourseSwitcherBar';
 import { useCourseProgress } from '../../hooks/useCourseProgress';
+import { useLmsAuth } from '../../context/LmsAuthContext';
 import { getAcademicSubjects } from '../../data/academicData';
 import { Link } from '../../router/RouterContext';
 import { usePageMetadata } from '../../hooks/usePageMetadata';
@@ -23,9 +24,10 @@ export function CoursesPage() {
   usePageMetadata({
     title: 'Courses & Subjects | Academics | Hemant Kumar Kushwaha',
     description:
-      'Interactive university courses taught by Hemant Kumar Kushwaha — featuring Generative AI Theory (CSE407) and Generative AI Lab (CSE407P).',
+      'Protected university courses taught by Hemant Kumar Kushwaha — Generative AI Theory (CSE407) and Generative AI Lab (CSE407P).',
   });
 
+  const { isAuthenticated } = useLmsAuth();
   const { theoryMetrics, labMetrics } = useCourseProgress();
   const otherSubjects = getAcademicSubjects();
 
@@ -36,7 +38,6 @@ export function CoursesPage() {
 
   return (
     <div className="space-y-12 sm:space-y-16 pb-20">
-      {/* Header */}
       <header className="border-b border-stone-200/80 bg-stone-100/40 py-10 sm:py-14">
         <Container size="xl">
           <div className="space-y-5">
@@ -53,7 +54,7 @@ export function CoursesPage() {
                   Generative AI Learning Hub
                 </h1>
                 <p className="text-base text-stone-600 leading-relaxed max-w-2xl">
-                  Follow your university coursework lecture by lecture, open verified notes and slides, track your own progress, and prepare for laboratory sessions. Theory (CSE407) and Laboratory (CSE407P) are maintained as separate academic workspaces.
+                  Protected university learning portal for enrolled students. Access calendar-scheduled lectures, view-only notes and slides, mandatory lecture and unit assessments, and separate laboratory practicals after signing in.
                 </p>
               </div>
 
@@ -63,39 +64,96 @@ export function CoursesPage() {
         </Container>
       </header>
 
-      {/* Main Content */}
       <Container size="xl">
         <div className="space-y-14">
-          {/* Generative AI: Two Separate Course Cards (Theory + Lab) */}
-          <section aria-labelledby="genai-courses-heading" className="space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-stone-200">
-              <div>
-                <h2
-                  id="genai-courses-heading"
-                  className="font-serif text-2xl sm:text-3xl font-medium text-stone-950"
+          {!isAuthenticated ? (
+            <section
+              aria-labelledby="locked-portal-heading"
+              className="rounded-xl border border-stone-200 bg-white p-6 sm:p-10 space-y-6"
+            >
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+                <div className="space-y-2.5 max-w-2xl">
+                  <div className="inline-flex items-center gap-2 text-xs font-mono font-semibold uppercase tracking-wider text-amber-900 bg-amber-50 border border-amber-200 rounded px-2.5 py-1">
+                    <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Enrolled Student &amp; Faculty Login Required</span>
+                  </div>
+                  <h2
+                    id="locked-portal-heading"
+                    className="font-serif text-2xl sm:text-3xl font-medium text-stone-950"
+                  >
+                    CSE407 (Theory) &amp; CSE407P (Laboratory) Portal
+                  </h2>
+                  <p className="text-sm text-stone-600 leading-relaxed">
+                    To protect course study materials, view-only presentations, personal revision notes, and student assessment records, all detailed course content requires signing in with a roster-verified student account or faculty credentials.
+                  </p>
+                </div>
+
+                <Link
+                  href="/academics/courses/login"
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-lg bg-stone-900 text-white text-sm font-medium hover:bg-stone-800 transition-colors shrink-0"
                 >
-                  Generative AI — Theory &amp; Laboratory
-                </h2>
-                <p className="text-sm text-stone-600 mt-1">
-                  Select either course space below. Metadata, credits, outcomes, and progress tracking are kept strictly separate.
-                </p>
+                  <LogIn className="w-4 h-4" aria-hidden="true" />
+                  <span>Sign In / Activate Account</span>
+                </Link>
               </div>
-              <span className="font-mono text-xs text-stone-500">
-                Faculty: Mr. Hemant Kr. Kushwaha
-              </span>
-            </div>
 
-            <CourseOverviewCards
-              theoryStudiedCount={theoryMetrics.studiedCount}
-              theoryTotalCount={theoryMetrics.totalLectures}
-              theoryPercent={theoryMetrics.progressPercent}
-              labStudiedCount={labMetrics.studiedCount}
-              labTotalCount={labMetrics.totalLabs}
-              labPercent={labMetrics.progressPercent}
-            />
-          </section>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-4 border-t border-stone-100">
+                <div className="rounded-lg border border-stone-200 bg-stone-50/70 p-5 space-y-2">
+                  <span className="font-mono text-xs font-semibold text-stone-900">
+                    CSE407 &middot; Theory &middot; Credits 3-0-0-3 &middot; Section A
+                  </span>
+                  <h3 className="font-serif text-xl font-medium text-stone-950">
+                    Generative AI — Theory
+                  </h3>
+                  <p className="text-xs text-stone-600">
+                    5 syllabus units, 45 IST calendar-scheduled lectures, view-only notes &amp; slide decks, 45 lecture tests, and 5 unit-end tests.
+                  </p>
+                </div>
 
-          {/* Other Active Academic Subjects (from /academics/lectures) */}
+                <div className="rounded-lg border border-stone-200 bg-stone-50/70 p-5 space-y-2">
+                  <span className="font-mono text-xs font-semibold text-stone-900">
+                    CSE407P &middot; Laboratory &middot; Credits 0-0-2-1 &middot; Section A1
+                  </span>
+                  <h3 className="font-serif text-xl font-medium text-stone-950">
+                    Generative AI Laboratory
+                  </h3>
+                  <p className="text-xs text-stone-600">
+                    12-week hands-on practical syllabus, 15 scheduled lab sessions, safety &amp; equipment guide, practical assessments, and capstone evaluation.
+                  </p>
+                </div>
+              </div>
+            </section>
+          ) : (
+            <section aria-labelledby="genai-courses-heading" className="space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-stone-200">
+                <div>
+                  <h2
+                    id="genai-courses-heading"
+                    className="font-serif text-2xl sm:text-3xl font-medium text-stone-950"
+                  >
+                    Generative AI — Theory &amp; Laboratory
+                  </h2>
+                  <p className="text-sm text-stone-600 mt-1">
+                    Select either course workspace below. Metadata, credits, calendar schedules, assessments, and progress are kept strictly separate.
+                  </p>
+                </div>
+                <span className="font-mono text-xs text-stone-500">
+                  Faculty: Mr. Hemant Kr. Kushwaha
+                </span>
+              </div>
+
+              <CourseOverviewCards
+                theoryStudiedCount={theoryMetrics.studiedCount}
+                theoryTotalCount={theoryMetrics.totalLectures}
+                theoryPercent={theoryMetrics.progressPercent}
+                labStudiedCount={labMetrics.studiedCount}
+                labTotalCount={labMetrics.totalLabs}
+                labPercent={labMetrics.progressPercent}
+              />
+            </section>
+          )}
+
+          {/* Other Public Academic Subjects (from /academics/lectures) */}
           {otherSubjects.length > 0 && (
             <section aria-labelledby="other-subjects-heading" className="space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-stone-200">

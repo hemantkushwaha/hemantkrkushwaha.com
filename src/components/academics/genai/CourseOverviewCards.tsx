@@ -97,7 +97,7 @@ function SingleCourseCard({
           {/* Personal Progress Bar */}
           <div className="space-y-1.5 pt-1">
             <div className="flex items-center justify-between text-xs">
-              <span className="text-stone-600 font-medium">Your Progress (This Device)</span>
+              <span className="text-stone-600 font-medium">Your Progress (Account Synced)</span>
               <span className="font-mono text-stone-900 tabular-nums">
                 {studiedCount}/{totalCount} {isTheory ? 'lectures' : 'sessions'} ({percent}%)
               </span>

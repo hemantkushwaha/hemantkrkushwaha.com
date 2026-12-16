@@ -26,6 +26,9 @@ import type {
 } from '../types/generativeAiCourse';
 import { THEORY_LECTURES, THEORY_UNITS } from '../data/generativeAiTheoryData';
 import { LAB_SESSIONS } from '../data/generativeAiLabData';
+import { useLmsAuth } from '../context/LmsAuthContext';
+import { lmsApi } from '../lib/lmsApi';
+import type { StudentProgressSyncPayload } from '../types/lms';
 
 export const PROGRESS_STORAGE_KEY = 'hkk_genai_progress_v1';
 
@@ -220,30 +223,84 @@ export function computeLabMetrics(state: StudentCourseProgressState) {
   };
 }
 
-export function useCourseProgress() {
-  const [state, setState] = useState<StudentCourseProgressState>(() => loadProgressFromStorage());
-
-  // Sync across tabs if student opens multiple lectures
-  useEffect(() => {
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === PROGRESS_STORAGE_KEY) {
-        setState(loadProgressFromStorage());
-      }
+function fromServerPayload(payload: StudentProgressSyncPayload): StudentCourseProgressState {
+  const theoryLectures: StudentCourseProgressState['theoryLectures'] = {};
+  const allLecNums = new Set<number>([
+    ...Object.keys(payload.lectureStatuses || {}).map(Number),
+    ...Object.keys(payload.lectureNotes || {}).map(Number),
+  ]);
+  for (const num of allLecNums) {
+    const note = payload.lectureNotes?.[num];
+    theoryLectures[num] = {
+      lectureNumber: num,
+      status: payload.lectureStatuses?.[num] ?? 'not_started',
+      notes: {
+        understood: note?.understood ?? '',
+        questions: note?.questions ?? '',
+        toRevise: note?.toRevise ?? '',
+        examples: note?.examples ?? '',
+      },
+      updatedAt: note?.updatedAt ?? new Date().toISOString(),
     };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
+  }
 
-  const updateState = useCallback(
-    (updater: (prev: StudentCourseProgressState) => StudentCourseProgressState) => {
-      setState((prev) => {
-        const next = updater(prev);
-        saveProgressToStorage(next);
-        return next;
+  const labSessions: StudentCourseProgressState['labSessions'] = {};
+  const allLabNums = new Set<number>([
+    ...Object.keys(payload.labStatuses || {}).map(Number),
+    ...Object.keys(payload.labNotes || {}).map(Number),
+  ]);
+  for (const num of allLabNums) {
+    const note = payload.labNotes?.[num];
+    labSessions[num] = {
+      labNumber: num,
+      status: payload.labStatuses?.[num] ?? 'not_started',
+      observations: note?.observations ?? '',
+      revisionNotes: note?.revisionNotes ?? '',
+      updatedAt: note?.updatedAt ?? new Date().toISOString(),
+    };
+  }
+
+  return {
+    schemaVersion: 1,
+    storageMode: 'browser_local_storage',
+    lastOpenedLecture: payload.lastOpenedLecture,
+    lastOpenedLab: payload.lastOpenedLab,
+    theoryLectures,
+    labSessions,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function useCourseProgress() {
+  const { token, user } = useLmsAuth();
+  const [state, setState] = useState<StudentCourseProgressState>(() => createInitialProgressState());
+  const [syncing, setSyncing] = useState(false);
+
+  // Load authenticated student's private progress & revision notes from server
+  useEffect(() => {
+    let active = true;
+    if (!token || !user) {
+      setState(createInitialProgressState());
+      return;
+    }
+    setSyncing(true);
+    lmsApi
+      .getProgress(token)
+      .then((res) => {
+        if (active) {
+          setState(fromServerPayload(res.progress));
+        }
+      })
+      .catch(() => {
+        // Keep clean initial state on transient error
+      })
+      .finally(() => {
+        if (active) setSyncing(false);
       });
-    },
-    []
-  );
+    return () => {
+      active = false;
+    };
+  }, [token, user?.accountId]);
 
   const getLectureStatus = useCallback(
     (lectureNumber: number): LectureStatus => {
@@ -262,7 +319,7 @@ export function useCourseProgress() {
   const setLectureStatus = useCallback(
     (lectureNumber: number, status: LectureStatus) => {
       const now = new Date().toISOString();
-      updateState((prev) => {
+      setState((prev) => {
         const existing = prev.theoryLectures[lectureNumber];
         return {
           ...prev,
@@ -279,14 +336,17 @@ export function useCourseProgress() {
           },
         };
       });
+      if (token) {
+        lmsApi.updateLectureProgress(token, lectureNumber, { status, markOpened: true }).catch(() => {});
+      }
     },
-    [updateState]
+    [token]
   );
 
   const setLectureNotes = useCallback(
     (lectureNumber: number, notesPatch: Partial<LecturePersonalNotes>) => {
       const now = new Date().toISOString();
-      updateState((prev) => {
+      setState((prev) => {
         const existing = prev.theoryLectures[lectureNumber];
         return {
           ...prev,
@@ -306,13 +366,16 @@ export function useCourseProgress() {
           },
         };
       });
+      if (token) {
+        lmsApi.updateLectureProgress(token, lectureNumber, { notes: notesPatch, markOpened: true }).catch(() => {});
+      }
     },
-    [updateState]
+    [token]
   );
 
   const markLectureOpened = useCallback(
     (lectureNumber: number) => {
-      updateState((prev) => {
+      setState((prev) => {
         if (prev.lastOpenedLecture === lectureNumber) return prev;
         return {
           ...prev,
@@ -320,8 +383,11 @@ export function useCourseProgress() {
           updatedAt: new Date().toISOString(),
         };
       });
+      if (token) {
+        lmsApi.updateLectureProgress(token, lectureNumber, { markOpened: true }).catch(() => {});
+      }
     },
-    [updateState]
+    [token]
   );
 
   const getLabRecord = useCallback(
@@ -342,7 +408,7 @@ export function useCourseProgress() {
   const setLabStatus = useCallback(
     (labNumber: number, status: LectureStatus) => {
       const now = new Date().toISOString();
-      updateState((prev) => {
+      setState((prev) => {
         const existing = prev.labSessions[labNumber];
         return {
           ...prev,
@@ -360,14 +426,17 @@ export function useCourseProgress() {
           },
         };
       });
+      if (token) {
+        lmsApi.updateLabProgress(token, labNumber, { status }).catch(() => {});
+      }
     },
-    [updateState]
+    [token]
   );
 
   const setLabNotes = useCallback(
     (labNumber: number, patch: { observations?: string; revisionNotes?: string }) => {
       const now = new Date().toISOString();
-      updateState((prev) => {
+      setState((prev) => {
         const existing = prev.labSessions[labNumber];
         return {
           ...prev,
@@ -385,13 +454,15 @@ export function useCourseProgress() {
           },
         };
       });
+      if (token) {
+        lmsApi.updateLabProgress(token, labNumber, patch).catch(() => {});
+      }
     },
-    [updateState]
+    [token]
   );
 
   const resetProgress = useCallback(() => {
     const fresh = createInitialProgressState();
-    saveProgressToStorage(fresh);
     setState(fresh);
   }, []);
 
@@ -400,6 +471,7 @@ export function useCourseProgress() {
 
   return {
     state,
+    syncing,
     theoryMetrics,
     labMetrics,
     getLectureStatus,

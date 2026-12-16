@@ -14,11 +14,15 @@ import { UnitPage } from './pages/academics/UnitPage';
 import { TopicPage } from './pages/academics/TopicPage';
 import { BooksPage } from './pages/academics/BooksPage';
 import { CoursesPage } from './pages/academics/CoursesPage';
+import { CourseLoginPage } from './pages/academics/CourseLoginPage';
 import { GenerativeAiTheoryPage } from './pages/academics/GenerativeAiTheoryPage';
 import { GenerativeAiUnitPage } from './pages/academics/GenerativeAiUnitPage';
 import { GenerativeAiLecturePage } from './pages/academics/GenerativeAiLecturePage';
 import { GenerativeAiLabPage } from './pages/academics/GenerativeAiLabPage';
+import { GenerativeAiAssessmentsPage } from './pages/academics/GenerativeAiAssessmentsPage';
+import { FacultyPortalPage } from './pages/academics/FacultyPortalPage';
 import { WritingBooksPage } from './pages/writings/WritingBooksPage';
+import { LmsAuthProvider } from './context/LmsAuthContext';
 import { Container } from './components/common/Container';
 import { Compass } from 'lucide-react';
 
@@ -33,13 +37,25 @@ function PageRouter() {
     }
   }
 
-  // Academic Courses & Generative AI Learning Hub hierarchy
+  // Academic Courses & Protected Generative AI Learning Hub hierarchy
   if (path === '/academics/courses') {
     return <CoursesPage />;
   }
 
+  if (path === '/academics/courses/login') {
+    return <CourseLoginPage />;
+  }
+
+  if (path === '/academics/courses/faculty') {
+    return <FacultyPortalPage />;
+  }
+
   if (path === '/academics/courses/generative-ai') {
     return <GenerativeAiTheoryPage />;
+  }
+
+  if (path === '/academics/courses/generative-ai/assessments') {
+    return <GenerativeAiAssessmentsPage />;
   }
 
   if (path === '/academics/courses/generative-ai-lab') {
@@ -143,9 +159,11 @@ function PageRouter() {
 export default function App() {
   return (
     <RouterProvider>
-      <Layout>
-        <PageRouter />
-      </Layout>
+      <LmsAuthProvider>
+        <Layout>
+          <PageRouter />
+        </Layout>
+      </LmsAuthProvider>
     </RouterProvider>
   );
 }

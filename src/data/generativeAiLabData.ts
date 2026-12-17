@@ -18,8 +18,8 @@ import type {
   LabRubricComponent,
   LabSession,
   LabSyllabusWeek,
-} from '../types/generativeAiCourse';
-import { BLOOMS_LABELS } from './generativeAiTheoryData';
+} from '../types/generativeAiCourse.js';
+import { BLOOMS_LABELS } from './generativeAiTheoryData.js';
 
 export const LAB_COURSE_METADATA: CourseMetadata = {
   courseCode: 'CSE407P',

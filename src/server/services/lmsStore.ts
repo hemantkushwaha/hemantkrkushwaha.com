@@ -16,7 +16,7 @@
  *   `public.lms_submit_attempt_atomic`.
  */
 
-import type { CourseCode, LectureStatus } from '../../types/generativeAiCourse';
+import type { CourseCode, LectureStatus } from '../../types/generativeAiCourse.js';
 import type {
   ApprovedRosterEntry,
   AssessmentAttemptRecord,
@@ -31,24 +31,24 @@ import type {
   ReleaseOverride,
   StudentProgressSyncPayload,
   TestSettings,
-} from '../../types/lms';
-import { THEORY_LECTURES, THEORY_UNITS } from '../../data/generativeAiTheoryData';
-import { LAB_SESSIONS } from '../../data/generativeAiLabData';
+} from '../../types/lms.js';
+import { THEORY_LECTURES, THEORY_UNITS } from '../../data/generativeAiTheoryData.js';
+import { LAB_SESSIONS } from '../../data/generativeAiLabData.js';
 import {
   buildProtectedViewUrl,
   computeOfficialWhatsNext,
   evaluateLectureCalendarEntry,
   getTodayIST,
-} from '../../lib/calendarClock';
-import { getLmsServerSupabaseClient } from '../lib/lmsSupabaseServer';
-import { validateStoragePath } from '../../services/storageService';
+} from '../../lib/calendarClock.js';
+import { getLmsServerSupabaseClient } from '../lib/lmsSupabaseServer.js';
+import { validateStoragePath } from '../../services/storageService.js';
 import {
   type InternalResourceRecord,
   LmsHttpError,
   type LmsRepository,
   type StoredProfileRecord,
   SupabaseLmsRepository,
-} from './lmsPgRepository';
+} from './lmsPgRepository.js';
 
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._:-]{8,128}$/;
 

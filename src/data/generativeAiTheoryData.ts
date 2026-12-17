@@ -24,7 +24,7 @@ import type {
   TheoryLecture,
   TheoryQuizItem,
   TheoryUnit,
-} from '../types/generativeAiCourse';
+} from '../types/generativeAiCourse.js';
 
 export const BLOOMS_LABELS: Record<BloomsLevel, string> = {
   I: 'Remember',

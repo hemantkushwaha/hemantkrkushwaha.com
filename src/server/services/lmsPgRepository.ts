@@ -15,7 +15,7 @@
 
 import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { CourseCode, LectureStatus, ResourceRegistryItem } from '../../types/generativeAiCourse';
+import type { CourseCode, LectureStatus, ResourceRegistryItem } from '../../types/generativeAiCourse.js';
 import type {
   ApprovedRosterEntry,
   AssessmentAttemptRecord,
@@ -31,22 +31,22 @@ import type {
   StudentAttemptQuestionFeedback,
   StudentProgressSyncPayload,
   TestSettings,
-} from '../../types/lms';
+} from '../../types/lms.js';
 import {
   THEORY_COURSE_METADATA,
   THEORY_LECTURES,
   THEORY_UNITS,
-} from '../../data/generativeAiTheoryData';
-import { LAB_COURSE_METADATA, LAB_SESSIONS } from '../../data/generativeAiLabData';
-import { GENERATIVE_AI_RESOURCES } from '../../data/generativeAiResources';
-import { buildProtectedViewUrl } from '../../lib/calendarClock';
-import { buildInitialAssessments } from '../data/lmsAssessmentBank';
+} from '../../data/generativeAiTheoryData.js';
+import { LAB_COURSE_METADATA, LAB_SESSIONS } from '../../data/generativeAiLabData.js';
+import { GENERATIVE_AI_RESOURCES } from '../../data/generativeAiResources.js';
+import { buildProtectedViewUrl } from '../../lib/calendarClock.js';
+import { buildInitialAssessments } from '../data/lmsAssessmentBank.js';
 import {
   createFreshLmsAuthSupabaseClient,
   getLmsServerSupabaseClient,
   getLmsSupabaseConfigErrorMessage,
   isLmsSupabaseAuthConfigured,
-} from '../lib/lmsSupabaseServer';
+} from '../lib/lmsSupabaseServer.js';
 
 export class LmsDbUnavailableError extends Error {
   status = 503;

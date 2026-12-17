@@ -21,9 +21,9 @@ import type {
   AssessmentQuestion,
   QuestionSourceOrigin,
   QuestionType,
-} from '../../types/lms';
-import { THEORY_LECTURES, THEORY_UNITS } from '../../data/generativeAiTheoryData';
-import { LAB_SESSIONS } from '../../data/generativeAiLabData';
+} from '../../types/lms.js';
+import { THEORY_LECTURES, THEORY_UNITS } from '../../data/generativeAiTheoryData.js';
+import { LAB_SESSIONS } from '../../data/generativeAiLabData.js';
 
 interface QSpec {
   type: QuestionType;

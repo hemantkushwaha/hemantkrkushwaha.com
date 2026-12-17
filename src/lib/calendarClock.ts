@@ -8,8 +8,8 @@
  * - Lectures are NEVER auto-marked as studied just because their planned date has passed.
  */
 
-import type { LectureCalendarEntry, LectureScheduleOverride } from '../types/lms';
-import type { TheoryLecture } from '../types/generativeAiCourse';
+import type { LectureCalendarEntry, LectureScheduleOverride } from '../types/lms.js';
+import type { TheoryLecture } from '../types/generativeAiCourse.js';
 
 export const COURSE_TIMEZONE = 'Asia/Kolkata';
 

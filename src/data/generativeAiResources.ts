@@ -10,7 +10,7 @@
  * "Resource link pending" without ever fabricating a URL.
  */
 
-import type { ResourceRegistryItem } from '../types/generativeAiCourse';
+import type { ResourceRegistryItem } from '../types/generativeAiCourse.js';
 
 export const GENERATIVE_AI_RESOURCES: ResourceRegistryItem[] = [
   // =========================================================================

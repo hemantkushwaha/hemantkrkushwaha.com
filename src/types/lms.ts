@@ -3,7 +3,7 @@
  * Used across both Express server routes and React client views.
  */
 
-import type { CourseCode, LectureStatus } from './generativeAiCourse';
+import type { CourseCode, LectureStatus } from './generativeAiCourse.js';
 
 export type LmsRole = 'student' | 'faculty' | 'admin';
 export type AccountStatus = 'active' | 'inactive' | 'pending_verification';

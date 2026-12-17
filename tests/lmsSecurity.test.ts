@@ -911,7 +911,7 @@ async function runTests() {
         },
         from(table: string) {
           return {
-            select(_cols: string) {
+            select(_cols: string, opts?: any) {
               if (table === 'approved_student_roster') {
                 return {
                   order(_c: string, _opts?: any) {
@@ -923,20 +923,32 @@ async function runTests() {
                   },
                 };
               }
-              return {
-                eq(_col: string, authUserId: string) {
-                  const findProf = async () => {
-                    const prof = Object.values(mockProfilesByToken).find(
-                      (p: any) => p.auth_user_id === authUserId
-                    );
-                    return { data: prof ?? null, error: null };
-                  };
-                  return {
-                    single: findProf,
-                    maybeSingle: findProf,
-                  };
-                },
-              };
+              if (table === 'student_profiles') {
+                return {
+                  eq(_col: string, authUserId: string) {
+                    const findProf = async () => {
+                      const prof = Object.values(mockProfilesByToken).find(
+                        (p: any) => p.auth_user_id === authUserId
+                      );
+                      return { data: prof ?? null, error: null };
+                    };
+                    return {
+                      single: findProf,
+                      maybeSingle: findProf,
+                    };
+                  },
+                };
+              }
+              if (table === 'faculty_announcements' && opts?.head) {
+                return Promise.resolve({ count: 1, error: null });
+              }
+              return Promise.resolve({ data: [], error: null });
+            },
+            upsert() {
+              return Promise.resolve({ data: [], error: null });
+            },
+            insert() {
+              return Promise.resolve({ data: [], error: null });
             },
           };
         },
@@ -1107,11 +1119,105 @@ async function runTests() {
         );
       }
       console.log('✓ TEST P passed: SECURITY INVOKER trigger, 19-table+view privilege coverage, and profile tamper blocking verified');
+
+      // =========================================================================
+      // TEST Q: Student-to-Faculty Privilege Escalation Prevention & Server Identity
+      // =========================================================================
+      // 1. Existing student cannot be converted to faculty via /auth/faculty-claim
+      const escalationHarness = new InMemoryPgHarness();
+      escalationHarness.seedTestAccountForAuth({
+        role: 'student',
+        email: 'existing.student@university.edu',
+        password: 'StudentPassword!26',
+        fullName: 'Existing Student',
+        universityRollNumber: '23DS777',
+        accountStatus: 'active',
+        emailVerified: true,
+      });
+      const escalationStore = new LmsStore({ repository: escalationHarness });
+      const escApp = express();
+      escApp.use(express.json());
+      escApp.use('/api/lms', createLmsRouter(escalationStore));
+      const escSrv = http.createServer(escApp);
+      await new Promise<void>((resolve) => escSrv.listen(0, '127.0.0.1', resolve));
+      const escAddr = escSrv.address();
+      assert.ok(escAddr && typeof escAddr === 'object');
+      const escBaseUrl = `http://127.0.0.1:${escAddr.port}/api/lms`;
+
+      const prevEnvEmail = process.env.FACULTY_ADMIN_EMAIL;
+      const prevEnvPass = process.env.FACULTY_ADMIN_PASSWORD;
+      try {
+        // Attempt 1: /auth/faculty-claim targeting existing student email -> 403 SECURITY_ERROR
+        const claimEscalation = await req(escBaseUrl, '/auth/faculty-claim', {
+          method: 'POST',
+          body: {
+            fullName: 'Escalated Faculty',
+            email: 'existing.student@university.edu',
+            mobileNumber: '+919800000777',
+            password: 'NewFacultyPassword!26',
+          },
+        });
+        assert.equal(claimEscalation.status, 403, 'TEST Q FAILED: Student email cannot be claimed as faculty');
+        assert.ok(String(claimEscalation.data.error).includes('SECURITY_ERROR'));
+
+        // Attempt 2: Even if FACULTY_ADMIN_EMAIL/PASSWORD match an existing student, login refuses escalation (403)
+        process.env.FACULTY_ADMIN_EMAIL = 'existing.student@university.edu';
+        process.env.FACULTY_ADMIN_PASSWORD = 'StudentPassword!26';
+        const envEscalation = await req(escBaseUrl, '/auth/faculty/login', {
+          method: 'POST',
+          body: {
+            email: 'existing.student@university.edu',
+            password: 'StudentPassword!26',
+          },
+        });
+        assert.equal(envEscalation.status, 403, 'TEST Q FAILED: Env bootstrap must never escalate existing student to faculty');
+
+        // Confirm student's role remains strictly 'student' and can still sign in on student portal
+        const stuStillStudent = await req(escBaseUrl, '/auth/student/login', {
+          method: 'POST',
+          body: { identifier: '23DS777', password: 'StudentPassword!26' },
+        });
+        assert.equal(stuStillStudent.status, 200);
+        assert.equal(stuStillStudent.data.user.role, 'student');
+
+        // Attempt 3: Verified student calling /auth/faculty/login -> 403 & faculty routes -> 403
+        const stuOnFacPortal = await req(escBaseUrl, '/auth/faculty/login', {
+          method: 'POST',
+          body: { email: 'existing.student@university.edu', password: 'StudentPassword!26' },
+        });
+        assert.equal(stuOnFacPortal.status, 403);
+        const stuOnFacRoster = await req(escBaseUrl, '/faculty/roster', {
+          token: stuStillStudent.data.token,
+        });
+        assert.equal(stuOnFacRoster.status, 403);
+
+        // Attempt 4: Verify repository & migration SQL contain zero unsafe ON CONFLICT role escalation
+        const repoSrc = fs.readFileSync(
+          path.resolve(process.cwd(), 'src/server/services/lmsPgRepository.ts'),
+          'utf-8'
+        );
+        const rpcSql = fs.readFileSync(
+          path.resolve(process.cwd(), 'supabase/migrations/20261216000000_lms_atomic_idempotent_submit.sql'),
+          'utf-8'
+        );
+        assert.equal(
+          /ON\s+CONFLICT\s*\(\s*auth_user_id\s*\)\s*DO\s+UPDATE\s+SET\s+role\s*=/i.test(repoSrc + migrationSql + rpcSql),
+          false,
+          'TEST Q FAILED: Unsafe ON CONFLICT DO UPDATE SET role found in codebase or migrations'
+        );
+      } finally {
+        if (prevEnvEmail !== undefined) process.env.FACULTY_ADMIN_EMAIL = prevEnvEmail;
+        else delete process.env.FACULTY_ADMIN_EMAIL;
+        if (prevEnvPass !== undefined) process.env.FACULTY_ADMIN_PASSWORD = prevEnvPass;
+        else delete process.env.FACULTY_ADMIN_PASSWORD;
+        await new Promise<void>((resolve) => escSrv.close(() => resolve()));
+      }
+      console.log('✓ TEST Q passed: Student-to-faculty privilege escalation permanently blocked across all code paths');
     } finally {
       await new Promise<void>((resolve) => storageServer.close(() => resolve()));
     }
 
-    console.log('\nALL 16 MANDATORY SECURITY & FUNCTIONAL TESTS (TEST A – TEST P) PASSED!');
+    console.log('\nALL 17 MANDATORY SECURITY & FUNCTIONAL TESTS (TEST A – TEST Q) PASSED!');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

@@ -2,7 +2,8 @@
  * PostgreSQL / Supabase Repository for the Generative AI LMS (`/api/lms/*`)
  *
  * Security & Persistence Guarantees:
- * - Uses ONLY the server-side Supabase service_role client (`getServerSupabaseClient()`).
+ * - Uses ONLY the isolated LMS server-side Supabase client (`getLmsServerSupabaseClient()`
+ *   configured via `LMS_SUPABASE_URL`, `LMS_SUPABASE_ANON_KEY`, `LMS_SUPABASE_SERVICE_ROLE_KEY`).
  * - Never falls back silently to in-memory storage when the database is unconfigured
  *   or unavailable — throws `LmsDbUnavailableError` (HTTP 503).
  * - Preserves `planned_date` immutability on `lectures` and `lab_sessions`.
@@ -41,9 +42,11 @@ import { GENERATIVE_AI_RESOURCES } from '../../data/generativeAiResources';
 import { buildProtectedViewUrl } from '../../lib/calendarClock';
 import { buildInitialAssessments } from '../data/lmsAssessmentBank';
 import {
-  createFreshAuthSupabaseClient,
-  getServerSupabaseClient,
-} from '../lib/supabaseServer';
+  createFreshLmsAuthSupabaseClient,
+  getLmsServerSupabaseClient,
+  getLmsSupabaseConfigErrorMessage,
+  isLmsSupabaseAuthConfigured,
+} from '../lib/lmsSupabaseServer';
 
 export class LmsDbUnavailableError extends Error {
   status = 503;
@@ -77,6 +80,7 @@ export interface StoredProfileRecord extends LmsUserProfile {
 
 export interface LmsRepository {
   isConfigured(): boolean;
+  isAuthConfigured?(): boolean;
   ensureCatalogSeeded(): Promise<void>;
   hasFacultyAccount(): Promise<boolean>;
   countRoster(): Promise<number>;
@@ -324,9 +328,17 @@ function mapSupabaseDbError(err: any, fallbackMessage: string): never {
     throw err;
   }
   if (isDatabaseConnectivityFailure(err)) {
-    throw new LmsDbUnavailableError(
-      `LMS PostgreSQL database error: ${err?.message || fallbackMessage}`
-    );
+    const rawMsg = String(err?.message || fallbackMessage);
+    if (
+      rawMsg.includes('Could not find the table') ||
+      rawMsg.includes('schema cache') ||
+      rawMsg.includes('does not exist')
+    ) {
+      throw new LmsDbUnavailableError(
+        `LMS PostgreSQL database tables are not created yet (${rawMsg}). Please run the approved LMS SQL migrations in Supabase first.`
+      );
+    }
+    throw new LmsDbUnavailableError(`LMS PostgreSQL database error: ${rawMsg}`);
   }
   const code = String(err?.code || '');
   if (code === '23505') {
@@ -406,10 +418,10 @@ export class SupabaseLmsRepository implements LmsRepository {
   }
 
   private requireClient(): SupabaseClient {
-    const client = this.injectedClient ?? getServerSupabaseClient();
+    const client = this.injectedClient ?? getLmsServerSupabaseClient();
     if (!client) {
       throw new LmsDbUnavailableError(
-        'LMS PostgreSQL persistence requires SUPABASE_URL (or VITE_SUPABASE_URL) and SUPABASE_SECRET_KEY.'
+        getLmsSupabaseConfigErrorMessage(['LMS_SUPABASE_URL', 'LMS_SUPABASE_SERVICE_ROLE_KEY'])
       );
     }
     return client;
@@ -419,17 +431,21 @@ export class SupabaseLmsRepository implements LmsRepository {
     if (this.injectedClient) {
       return this.injectedClient;
     }
-    const client = createFreshAuthSupabaseClient();
+    const client = createFreshLmsAuthSupabaseClient();
     if (!client) {
       throw new LmsDbUnavailableError(
-        'Supabase Auth client is not configured for LMS authentication.'
+        getLmsSupabaseConfigErrorMessage(['LMS_SUPABASE_URL', 'LMS_SUPABASE_ANON_KEY'])
       );
     }
     return client;
   }
 
   public isConfigured(): boolean {
-    return Boolean(this.injectedClient ?? getServerSupabaseClient());
+    return Boolean(this.injectedClient ?? getLmsServerSupabaseClient());
+  }
+
+  public isAuthConfigured(): boolean {
+    return Boolean(this.injectedClient ?? isLmsSupabaseAuthConfigured());
   }
 
   public async ensureCatalogSeeded(): Promise<void> {
@@ -520,7 +536,13 @@ export class SupabaseLmsRepository implements LmsRepository {
           .upsert(labsPayload, { onConflict: 'course_code,lab_number', ignoreDuplicates: true });
         if (labRes.error) throw labRes.error;
 
-        // 5. Learning Resources
+        // 5. Learning Resources (track existing IDs first so faculty-edited lecture mappings are never overwritten)
+        const existingResourcesRes = await sb.from('learning_resources').select('id');
+        if (existingResourcesRes.error) throw existingResourcesRes.error;
+        const existingResourceIds = new Set(
+          (existingResourcesRes.data ?? []).map((r: any) => String(r.id))
+        );
+
         const resourcesPayload = GENERATIVE_AI_RESOURCES.map((item) => {
           const { protectedViewUrl } = buildProtectedViewUrl(item.url);
           const firstLectureNo = item.lectureNumbers[0];
@@ -555,9 +577,10 @@ export class SupabaseLmsRepository implements LmsRepository {
           .upsert(resourcesPayload, { onConflict: 'id', ignoreDuplicates: true });
         if (rRes.error) throw rRes.error;
 
-        // 6. Lecture-Resource Mappings (CSE407 theory lectures only)
+        // 6. Lecture-Resource Mappings (seed ONLY for brand-new resources so faculty edits are preserved)
         const mappingRows: any[] = [];
         for (const item of GENERATIVE_AI_RESOURCES) {
+          if (existingResourceIds.has(item.id)) continue;
           if (item.courseCode !== 'CSE407' || item.lectureNumbers.length === 0) continue;
           for (const lecNo of item.lectureNumbers) {
             const lec = THEORY_LECTURES.find((l) => l.lectureNumber === lecNo);
@@ -661,25 +684,62 @@ export class SupabaseLmsRepository implements LmsRepository {
           }
         }
 
+        const existingTestIdsRes = await sb
+          .from('test_questions')
+          .select('test_id');
+        if (existingTestIdsRes.error) throw existingTestIdsRes.error;
+        const seededTestIds = new Set(
+          (existingTestIdsRes.data ?? []).map((r: any) => String(r.test_id))
+        );
+
+        const existingLabAssessmentsRes = await sb
+          .from('lab_assessments')
+          .select('id, lab_number');
+        if (existingLabAssessmentsRes.error) throw existingLabAssessmentsRes.error;
+        const existingLabAssessmentIds = new Set(
+          (existingLabAssessmentsRes.data ?? []).map((r: any) => String(r.id))
+        );
+        const existingLabNumbers = new Set(
+          (existingLabAssessmentsRes.data ?? [])
+            .map((r: any) => r.lab_number)
+            .filter((n: unknown) => typeof n === 'number')
+        );
+
         const ltRes = await sb
           .from('lecture_tests')
-          .upsert(lecTestsPayload, { onConflict: 'id', ignoreDuplicates: true });
+          .upsert(lecTestsPayload, {
+            onConflict: 'course_code,lecture_number',
+            ignoreDuplicates: true,
+          });
         if (ltRes.error) throw ltRes.error;
 
         const utRes = await sb
           .from('unit_tests')
-          .upsert(unitTestsPayload, { onConflict: 'id', ignoreDuplicates: true });
+          .upsert(unitTestsPayload, {
+            onConflict: 'course_code,unit_number',
+            ignoreDuplicates: true,
+          });
         if (utRes.error) throw utRes.error;
 
-        const laRes = await sb
-          .from('lab_assessments')
-          .upsert(labTestsPayload, { onConflict: 'id', ignoreDuplicates: true });
-        if (laRes.error) throw laRes.error;
+        const missingLabTests = labTestsPayload.filter((t) => {
+          if (existingLabAssessmentIds.has(t.id)) return false;
+          if (typeof t.lab_number === 'number' && existingLabNumbers.has(t.lab_number)) return false;
+          return true;
+        });
+        if (missingLabTests.length > 0) {
+          const laRes = await sb
+            .from('lab_assessments')
+            .upsert(missingLabTests, { onConflict: 'id', ignoreDuplicates: true });
+          if (laRes.error) throw laRes.error;
+        }
 
-        const qRes = await sb
-          .from('test_questions')
-          .upsert(questionsPayload, { onConflict: 'id', ignoreDuplicates: true });
-        if (qRes.error) throw qRes.error;
+        const missingQuestions = questionsPayload.filter((q) => !seededTestIds.has(q.test_id));
+        if (missingQuestions.length > 0) {
+          const qRes = await sb
+            .from('test_questions')
+            .upsert(missingQuestions, { onConflict: 'id', ignoreDuplicates: true });
+          if (qRes.error) throw qRes.error;
+        }
 
         // 8. Initial Welcome Announcement ONLY if announcements table is completely empty
         const annCountRes = await sb
@@ -802,13 +862,31 @@ export class SupabaseLmsRepository implements LmsRepository {
     password: string;
   }): Promise<{ token: string; refreshToken?: string; user: StoredProfileRecord }> {
     const sb = this.requireClient();
-    await this.ensureCatalogSeeded();
 
     if (await this.hasFacultyAccount()) {
       throw new LmsHttpError(409, 'Faculty administrator account is already configured.');
     }
 
     const email = input.email.trim().toLowerCase();
+    const envFacultyEmail = process.env.FACULTY_ADMIN_EMAIL?.trim().toLowerCase();
+    if (envFacultyEmail && email !== envFacultyEmail) {
+      throw new LmsHttpError(
+        403,
+        'SECURITY_ERROR: Arbitrary email addresses cannot provision a faculty account.'
+      );
+    }
+
+    const existingByEmail = await this.fetchProfileByEmail(email);
+    if (existingByEmail) {
+      if (existingByEmail.role === 'student') {
+        throw new LmsHttpError(
+          403,
+          'SECURITY_ERROR: Existing student account cannot be escalated to faculty.'
+        );
+      }
+      throw new LmsHttpError(409, 'An institutional account with this email already exists.');
+    }
+
     const fullName = input.fullName.trim();
     const mobileNumber = input.mobileNumber.trim() || 'Faculty Office';
 
@@ -842,12 +920,6 @@ export class SupabaseLmsRepository implements LmsRepository {
       mapSupabaseDbError(profErr, 'Failed to persist faculty profile.');
     }
 
-    const { error: enrollErr } = await sb.from('course_enrollments').insert([
-      { student_id: profData.id, course_code: 'CSE407', section: 'A', enrollment_status: 'active' },
-      { student_id: profData.id, course_code: 'CSE407P', section: 'A1', enrollment_status: 'active' },
-    ]);
-    if (enrollErr) mapSupabaseDbError(enrollErr, 'Failed to persist faculty course enrollments.');
-
     const authClient = this.requireFreshAuthClient();
     const { data: signInData, error: signInErr } = await authClient.auth.signInWithPassword({
       email,
@@ -856,6 +928,9 @@ export class SupabaseLmsRepository implements LmsRepository {
     if (signInErr || !signInData.session?.access_token) {
       throw new LmsDbUnavailableError(signInErr?.message || 'Faculty sign-in session could not be established.');
     }
+
+    // Seed catalog ONLY after faculty identity & session are established
+    await this.ensureCatalogSeeded();
 
     const profile = await this.getProfileByAccountId(profData.id);
     return {
@@ -874,7 +949,6 @@ export class SupabaseLmsRepository implements LmsRepository {
     enrollments: CourseEnrollmentRecord[];
   }): Promise<{ user: StoredProfileRecord; previewVerificationCode?: string }> {
     const sb = this.requireClient();
-    await this.ensureCatalogSeeded();
 
     const roll = normalizeRoll(input.universityRollNumber);
     const email = input.email.trim().toLowerCase();
@@ -1000,7 +1074,6 @@ export class SupabaseLmsRepository implements LmsRepository {
     options?: { allowFacultyEnvBootstrap?: boolean }
   ): Promise<{ token: string; refreshToken?: string; user: StoredProfileRecord }> {
     const sb = this.requireClient();
-    await this.ensureCatalogSeeded();
 
     const allowBootstrap = options?.allowFacultyEnvBootstrap !== false;
     const email = emailRaw.trim().toLowerCase();
@@ -1020,27 +1093,36 @@ export class SupabaseLmsRepository implements LmsRepository {
         email === envEmail &&
         timingSafeTextEqual(password, envPass)
       ) {
-        const { data: inserted, error: insErr } = await sb
-          .from('student_profiles')
-          .insert({
-            auth_user_id: signInRes.data.user.id,
-            role: 'faculty',
-            university_roll_number: null,
-            full_name: 'Mr. Hemant Kr. Kushwaha',
-            email,
-            mobile_number: 'Faculty Office',
-            account_status: 'active',
-            email_verified: true,
-            mobile_verified: false,
-          })
-          .select('*')
-          .single();
-        if (insErr) mapSupabaseDbError(insErr, 'Failed creating faculty profile.');
-        await sb.from('course_enrollments').insert([
-          { student_id: inserted.id, course_code: 'CSE407', section: 'A', enrollment_status: 'active' },
-          { student_id: inserted.id, course_code: 'CSE407P', section: 'A1', enrollment_status: 'active' },
-        ]);
-        profile = await this.getProfileByAccountId(inserted.id);
+        const existingByEmail = await this.fetchProfileByEmail(email);
+        if (existingByEmail) {
+          if (existingByEmail.role === 'student') {
+            throw new LmsHttpError(
+              403,
+              'SECURITY_ERROR: Existing student account cannot be escalated to faculty.'
+            );
+          }
+          throw new LmsHttpError(403, 'Account profile identity mismatch.');
+        }
+
+        if (!(await this.hasFacultyAccount())) {
+          const { data: inserted, error: insErr } = await sb
+            .from('student_profiles')
+            .insert({
+              auth_user_id: signInRes.data.user.id,
+              role: 'faculty',
+              university_roll_number: null,
+              full_name: 'Mr. Hemant Kr. Kushwaha',
+              email,
+              mobile_number: 'Faculty Office',
+              account_status: 'active',
+              email_verified: true,
+              mobile_verified: false,
+            })
+            .select('*')
+            .single();
+          if (insErr) mapSupabaseDbError(insErr, 'Failed creating faculty profile.');
+          profile = await this.getProfileByAccountId(inserted.id);
+        }
       }
 
       if (!profile) {
@@ -1062,7 +1144,7 @@ export class SupabaseLmsRepository implements LmsRepository {
       };
     }
 
-    // Check first-time faculty admin env bootstrap ONLY if allowed and NO profile exists yet in DB
+    // Check first-time faculty admin env bootstrap ONLY if allowed and NO faculty/student profile exists
     const envEmail = process.env.FACULTY_ADMIN_EMAIL?.trim().toLowerCase();
     const envPass = process.env.FACULTY_ADMIN_PASSWORD?.trim();
     if (
@@ -1075,6 +1157,12 @@ export class SupabaseLmsRepository implements LmsRepository {
     ) {
       const existingProfile = await this.fetchProfileByEmail(email);
       if (existingProfile) {
+        if (existingProfile.role === 'student') {
+          throw new LmsHttpError(
+            403,
+            'SECURITY_ERROR: Existing student account cannot be escalated to faculty.'
+          );
+        }
         if (!existingProfile.emailVerified || existingProfile.accountStatus === 'pending_verification') {
           throw new LmsHttpError(403, 'Please verify your email address before signing in.');
         }
@@ -1084,6 +1172,10 @@ export class SupabaseLmsRepository implements LmsRepository {
             'Your account has been deactivated by faculty. Please contact your instructor.'
           );
         }
+        throw new LmsHttpError(401, 'Invalid email or password.');
+      }
+
+      if (await this.hasFacultyAccount()) {
         throw new LmsHttpError(401, 'Invalid email or password.');
       }
 
@@ -1112,10 +1204,6 @@ export class SupabaseLmsRepository implements LmsRepository {
         .select('*')
         .single();
       if (insErr) mapSupabaseDbError(insErr, 'Failed bootstrapping faculty profile.');
-      await sb.from('course_enrollments').insert([
-        { student_id: inserted.id, course_code: 'CSE407', section: 'A', enrollment_status: 'active' },
-        { student_id: inserted.id, course_code: 'CSE407P', section: 'A1', enrollment_status: 'active' },
-      ]);
       const retry = await authClient.auth.signInWithPassword({ email, password });
       if (retry.error || !retry.data.session?.access_token) {
         throw new LmsDbUnavailableError('Faculty Auth session failed after bootstrap.');
@@ -1204,13 +1292,47 @@ export class SupabaseLmsRepository implements LmsRepository {
 
   public async revokeBearerToken(token: string): Promise<void> {
     if (!token) return;
-    this.revokedTokenHashes.add(sha256Hex(token));
-    if (this.revokedTokenHashes.size > 5000) {
+    if (this.revokedTokenHashes.size >= 5000) {
       this.revokedTokenHashes.clear();
     }
-    const sb = this.injectedClient ?? getServerSupabaseClient();
+    this.revokedTokenHashes.add(sha256Hex(token));
+    const sb = this.injectedClient ?? getLmsServerSupabaseClient();
     if (sb?.auth?.admin && typeof (sb.auth.admin as any).signOut === 'function') {
-      await (sb.auth.admin as any).signOut(token, 'local').catch(() => {});
+      let signOutRes: { error?: any } | undefined;
+      try {
+        signOutRes = await (sb.auth.admin as any).signOut(token, 'local');
+      } catch (err: any) {
+        if (isDatabaseConnectivityFailure(err)) {
+          throw new LmsDbUnavailableError('Authentication service unavailable during logout.');
+        }
+        throw new LmsHttpError(
+          502,
+          'Unable to complete server-side session revocation.',
+          'LOGOUT_REVOCATION_FAILED'
+        );
+      }
+
+      if (signOutRes?.error) {
+        const errMsg = String(signOutRes.error?.message || '').toLowerCase();
+        const errCode = String(signOutRes.error?.code || '').toLowerCase();
+        const alreadyInvalid =
+          signOutRes.error?.status === 401 ||
+          signOutRes.error?.status === 404 ||
+          errCode === 'session_not_found' ||
+          errMsg.includes('session_not_found') ||
+          errMsg.includes('session from session_id claim in jwt does not exist') ||
+          errMsg.includes('invalid jwt');
+        if (!alreadyInvalid) {
+          if (isDatabaseConnectivityFailure(signOutRes.error)) {
+            throw new LmsDbUnavailableError('Authentication service unavailable during logout.');
+          }
+          throw new LmsHttpError(
+            502,
+            'Unable to complete server-side session revocation.',
+            'LOGOUT_REVOCATION_FAILED'
+          );
+        }
+      }
     }
   }
 
@@ -1271,6 +1393,7 @@ export class SupabaseLmsRepository implements LmsRepository {
 
   public async listRoster(): Promise<ApprovedRosterEntry[]> {
     const sb = this.requireClient();
+    await this.ensureCatalogSeeded();
     const { data, error } = await sb
       .from('approved_student_roster')
       .select('*')
@@ -1326,11 +1449,12 @@ export class SupabaseLmsRepository implements LmsRepository {
       .single();
     if (error) mapSupabaseDbError(error, 'Failed saving roster entry.');
 
-    // Sync enrollment if this student already registered an account
+    // Sync enrollment ONLY if this student already registered a student profile
     const { data: stuData, error: stuErr } = await sb
       .from('student_profiles')
       .select('id')
       .eq('university_roll_number', roll)
+      .eq('role', 'student')
       .maybeSingle();
     if (stuErr) mapSupabaseDbError(stuErr, 'Failed checking student account for roster sync.');
 
@@ -1365,7 +1489,6 @@ export class SupabaseLmsRepository implements LmsRepository {
 
   public async listLectureScheduleOverrides(): Promise<Map<string, LectureScheduleOverride>> {
     const sb = this.requireClient();
-    await this.ensureCatalogSeeded();
     const { data, error } = await sb
       .from('lectures')
       .select('course_code, lecture_number, planned_date, rescheduled_date, actual_date, is_conducted, release_override, updated_at')
@@ -1395,7 +1518,6 @@ export class SupabaseLmsRepository implements LmsRepository {
 
   public async listLabScheduleOverrides(): Promise<Map<string, LectureScheduleOverride>> {
     const sb = this.requireClient();
-    await this.ensureCatalogSeeded();
     const { data, error } = await sb
       .from('lab_sessions')
       .select('course_code, lab_number, planned_date, rescheduled_date, actual_date, is_conducted, release_override')
@@ -1511,7 +1633,6 @@ export class SupabaseLmsRepository implements LmsRepository {
 
   public async listAnnouncements(courseCode?: CourseCode): Promise<FacultyAnnouncement[]> {
     const sb = this.requireClient();
-    await this.ensureCatalogSeeded();
 
     let query = sb
       .from('faculty_announcements')
@@ -1600,7 +1721,6 @@ export class SupabaseLmsRepository implements LmsRepository {
 
   public async listResources(): Promise<InternalResourceRecord[]> {
     const sb = this.requireClient();
-    await this.ensureCatalogSeeded();
 
     const [resQ, mapQ] = await Promise.all([
       sb.from('learning_resources').select('*').order('id', { ascending: true }),
@@ -1623,7 +1743,6 @@ export class SupabaseLmsRepository implements LmsRepository {
 
   public async getResourceById(resourceId: string): Promise<InternalResourceRecord | null> {
     const sb = this.requireClient();
-    await this.ensureCatalogSeeded();
 
     const [resQ, mapQ] = await Promise.all([
       sb.from('learning_resources').select('*').eq('id', resourceId).maybeSingle(),
@@ -1731,7 +1850,6 @@ export class SupabaseLmsRepository implements LmsRepository {
 
   public async listAssessments(): Promise<AssessmentDefinition[]> {
     const sb = this.requireClient();
-    await this.ensureCatalogSeeded();
 
     const [ltRes, utRes, laRes, qRes] = await Promise.all([
       sb.from('lecture_tests').select('*').order('lecture_number', { ascending: true }),
@@ -1858,6 +1976,7 @@ export class SupabaseLmsRepository implements LmsRepository {
     }
   ): Promise<AssessmentDefinition> {
     const sb = this.requireClient();
+    await this.ensureCatalogSeeded();
     const existing = await this.getAssessmentById(testId);
     if (!existing) throw new LmsHttpError(404, 'Assessment not found.');
 
@@ -1936,6 +2055,7 @@ export class SupabaseLmsRepository implements LmsRepository {
     >
   ): Promise<AssessmentQuestion> {
     const sb = this.requireClient();
+    await this.ensureCatalogSeeded();
     const existing = await this.getAssessmentById(testId);
     if (!existing) throw new LmsHttpError(404, 'Assessment not found.');
     const q = existing.questions.find((item) => item.id === questionId);
@@ -1983,6 +2103,7 @@ export class SupabaseLmsRepository implements LmsRepository {
     publish: boolean;
   }): Promise<{ updatedCount: number }> {
     const sb = this.requireClient();
+    await this.ensureCatalogSeeded();
     const all = await this.listAssessments();
     const matching = all.filter((t) => {
       if (filter.kind && t.kind !== filter.kind) return false;
@@ -2034,14 +2155,12 @@ export class SupabaseLmsRepository implements LmsRepository {
     todayIST?: string;
   }): Promise<AssessmentAttemptRecord> {
     const sb = this.requireClient();
-    await this.ensureCatalogSeeded();
 
     const { data, error } = await sb.rpc('lms_submit_attempt_atomic', {
       p_auth_user_id: input.authUserId,
       p_test_id: input.testId,
       p_answers: input.answers,
       p_idempotency_key: input.idempotencyKey,
-      p_today_ist: input.todayIST ?? null,
     });
 
     if (error) {
@@ -2304,7 +2423,6 @@ export class SupabaseLmsRepository implements LmsRepository {
     }
   ): Promise<StudentProgressSyncPayload> {
     const sb = this.requireClient();
-    await this.ensureCatalogSeeded();
     const now = new Date().toISOString();
 
     if (patch.status !== undefined || patch.markOpened) {
@@ -2368,7 +2486,6 @@ export class SupabaseLmsRepository implements LmsRepository {
     patch: { status?: LectureStatus; observations?: string; revisionNotes?: string }
   ): Promise<StudentProgressSyncPayload> {
     const sb = this.requireClient();
-    await this.ensureCatalogSeeded();
     const now = new Date().toISOString();
 
     const existingProg = await sb

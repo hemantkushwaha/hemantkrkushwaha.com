@@ -54,6 +54,7 @@ export function FacultyLoginPage() {
 
   const {
     loadingStatus,
+    authStatus,
     isAuthenticated,
     isFaculty,
     user,
@@ -88,11 +89,11 @@ export function FacultyLoginPage() {
       await loginFaculty(email.trim(), password);
       navigate(getSafeFacultyRedirectTarget(), { replace: true });
     } catch (err) {
-      setError(
-        err instanceof LmsApiError
+      const msg =
+        err instanceof LmsApiError && typeof err.message === 'string' && err.message !== '[object Object]'
           ? err.message
-          : 'Unable to sign in. Please verify your institutional email and password.'
-      );
+          : 'Unable to sign in. Please verify your institutional email and password.';
+      setError(msg);
     } finally {
       setSubmitting(false);
     }
@@ -206,6 +207,21 @@ export function FacultyLoginPage() {
                     Authorized course faculty and administrators only. Public account registration is disabled on this portal.
                   </span>
                 </div>
+
+                {authStatus?.migrationsRequired && (
+                  <div
+                    role="status"
+                    className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-xs sm:text-sm text-amber-950 flex items-start gap-2.5"
+                  >
+                    <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                    <div className="space-y-1">
+                      <p className="font-semibold">LMS Database Tables Not Created Yet</p>
+                      <p>
+                        Supabase is connected, but the LMS SQL migrations have not been executed on your Supabase database yet. Once the approved LMS migrations are applied, signing in with your configured faculty credentials will initialize your profile and open the portal.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {error && (
                   <div

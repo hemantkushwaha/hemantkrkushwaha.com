@@ -428,9 +428,15 @@ async function runTests() {
     const prevUrl = process.env.SUPABASE_URL;
     const prevViteUrl = process.env.VITE_SUPABASE_URL;
     const prevKey = process.env.SUPABASE_SECRET_KEY;
+    const prevLmsUrl = process.env.LMS_SUPABASE_URL;
+    const prevLmsAnon = process.env.LMS_SUPABASE_ANON_KEY;
+    const prevLmsService = process.env.LMS_SUPABASE_SERVICE_ROLE_KEY;
     delete process.env.SUPABASE_URL;
     delete process.env.VITE_SUPABASE_URL;
     delete process.env.SUPABASE_SECRET_KEY;
+    delete process.env.LMS_SUPABASE_URL;
+    delete process.env.LMS_SUPABASE_ANON_KEY;
+    delete process.env.LMS_SUPABASE_SERVICE_ROLE_KEY;
     const unconfSrv = await startServer(unconfiguredStore);
     try {
       const stu503 = await req(unconfSrv.baseUrl, '/auth/student/login', {
@@ -444,9 +450,12 @@ async function runTests() {
       assert.equal(stu503.status, 503);
       assert.equal(fac503.status, 503);
     } finally {
-      if (prevUrl) process.env.SUPABASE_URL = prevUrl;
-      if (prevViteUrl) process.env.VITE_SUPABASE_URL = prevViteUrl;
-      if (prevKey) process.env.SUPABASE_SECRET_KEY = prevKey;
+      if (prevUrl !== undefined) process.env.SUPABASE_URL = prevUrl;
+      if (prevViteUrl !== undefined) process.env.VITE_SUPABASE_URL = prevViteUrl;
+      if (prevKey !== undefined) process.env.SUPABASE_SECRET_KEY = prevKey;
+      if (prevLmsUrl !== undefined) process.env.LMS_SUPABASE_URL = prevLmsUrl;
+      if (prevLmsAnon !== undefined) process.env.LMS_SUPABASE_ANON_KEY = prevLmsAnon;
+      if (prevLmsService !== undefined) process.env.LMS_SUPABASE_SERVICE_ROLE_KEY = prevLmsService;
       await new Promise<void>((resolve) => unconfSrv.server.close(() => resolve()));
     }
 

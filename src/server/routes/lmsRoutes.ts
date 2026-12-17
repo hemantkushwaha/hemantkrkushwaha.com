@@ -111,12 +111,19 @@ export function createLmsRouter(store: LmsStore = defaultStore): Router {
   };
 
   const handleErr = (res: Response, err: unknown) => {
-    const e = err as { status?: number; message?: string; code?: string };
+    const e = err as { status?: number; message?: unknown; code?: string };
     const status = typeof e?.status === 'number' ? e.status : 500;
+    const rawMsg = e?.message;
+    const msg =
+      typeof rawMsg === 'string' && rawMsg.trim()
+        ? rawMsg.trim()
+        : rawMsg && typeof rawMsg === 'object'
+          ? JSON.stringify(rawMsg)
+          : 'Unexpected server error.';
     res.status(status).json({
       success: false,
       ...(e?.code ? { code: e.code } : {}),
-      error: e?.message || 'Unexpected server error.',
+      error: msg,
     });
   };
 

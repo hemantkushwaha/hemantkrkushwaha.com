@@ -13,6 +13,10 @@
       "destination": "/api/google-drive/files/[fileId]/convert"
     },
     {
+      "source": "/api/lms/:path*",
+      "destination": "/api/lms/[...path]"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

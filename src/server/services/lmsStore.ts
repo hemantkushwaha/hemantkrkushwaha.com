@@ -40,7 +40,7 @@ import {
   evaluateLectureCalendarEntry,
   getTodayIST,
 } from '../../lib/calendarClock';
-import { getServerSupabaseClient } from '../lib/supabaseServer';
+import { getLmsServerSupabaseClient } from '../lib/lmsSupabaseServer';
 import { validateStoragePath } from '../../services/storageService';
 import {
   type InternalResourceRecord,
@@ -88,6 +88,7 @@ export class LmsStore {
         supabaseAuthConfigured: false,
         supabaseConfigured: false,
         databaseConfigured: false,
+        migrationsRequired: false,
         smsOtpConfigured: false,
         facultySetupRequired: false,
         rosterCount: 0,
@@ -97,25 +98,28 @@ export class LmsStore {
     }
 
     try {
+      const authConfigured = this.repo.isAuthConfigured ? this.repo.isAuthConfigured() : true;
       const [hasFaculty, rosterCount] = await Promise.all([
         this.repo.hasFacultyAccount(),
         this.repo.countRoster(),
       ]);
       return {
-        supabaseAuthConfigured: true,
+        supabaseAuthConfigured: authConfigured,
         supabaseConfigured: true,
         databaseConfigured: true,
+        migrationsRequired: false,
         smsOtpConfigured: false,
-        facultySetupRequired: allowPreviewClaim && !hasFaculty,
+        facultySetupRequired: allowPreviewClaim && authConfigured && !hasFaculty,
         rosterCount,
         timezone: 'Asia/Kolkata',
         todayIST: getTodayIST(),
       };
     } catch {
       return {
-        supabaseAuthConfigured: false,
-        supabaseConfigured: false,
+        supabaseAuthConfigured: true,
+        supabaseConfigured: true,
         databaseConfigured: false,
+        migrationsRequired: true,
         smsOtpConfigured: false,
         facultySetupRequired: false,
         rosterCount: 0,
@@ -161,6 +165,7 @@ export class LmsStore {
   // Faculty-Controlled Approved Student Roster
   // ---------------------------------------------------------------------------
   public async listRoster(): Promise<ApprovedRosterEntry[]> {
+    await this.repo.ensureCatalogSeeded();
     return this.repo.listRoster();
   }
 
@@ -180,6 +185,7 @@ export class LmsStore {
         'Valid roll number, full name, and course code (CSE407 or CSE407P) are required.'
       );
     }
+    await this.repo.ensureCatalogSeeded();
     return this.repo.upsertRosterEntry({
       universityRollNumber: roll,
       fullName,
@@ -390,6 +396,16 @@ export class LmsStore {
       );
     }
 
+    if (!this.isActiveFaculty(res.user)) {
+      throw new LmsHttpError(
+        403,
+        'Access denied: Active, email-verified Faculty or Administrator privileges are required for this portal.'
+      );
+    }
+
+    // Seed initial course catalog ONLY after faculty authentication and role authorization succeed.
+    await this.repo.ensureCatalogSeeded();
+
     return {
       token: res.token,
       refreshToken: res.refreshToken,
@@ -414,6 +430,9 @@ export class LmsStore {
     const res = await this.repo.loginWithPassword(email, password, {
       allowFacultyEnvBootstrap: true,
     });
+    if (this.isActiveFaculty(res.user)) {
+      await this.repo.ensureCatalogSeeded();
+    }
     return { token: res.token, refreshToken: res.refreshToken, user: this.toPublicProfile(res.user) };
   }
 
@@ -594,6 +613,7 @@ export class LmsStore {
     if (!base) {
       throw new LmsHttpError(404, 'Lecture or lab session not found.');
     }
+    await this.repo.ensureCatalogSeeded();
     return this.repo.updateScheduleOverride(courseCode, lectureNumber, patch);
   }
 
@@ -614,6 +634,7 @@ export class LmsStore {
     if (!title.trim() || !body.trim()) {
       throw new LmsHttpError(400, 'Announcement title and message body are required.');
     }
+    await this.repo.ensureCatalogSeeded();
     return this.repo.createAnnouncement({
       courseCode,
       title: title.trim(),
@@ -798,7 +819,7 @@ export class LmsStore {
     let finalViewUrl = res.protectedViewRef;
     let viewerKind = res.viewerKind;
     let signedTtlSeconds = 300;
-    const sb = this.storageClientOverride ?? getServerSupabaseClient();
+    const sb = this.storageClientOverride ?? getLmsServerSupabaseClient();
     const bucket = (process.env.SUPABASE_COURSE_MATERIALS_BUCKET || 'content-files').trim() || 'content-files';
 
     if (sb?.storage && res.storageObjectPath) {
@@ -848,6 +869,7 @@ export class LmsStore {
   }
 
   public async listResourcesForFaculty() {
+    await this.repo.ensureCatalogSeeded();
     const resources = await this.repo.listResources();
     return resources.map((r) => ({
       ...this.stripInternalResource(r),
@@ -917,6 +939,7 @@ export class LmsStore {
       }
     }
 
+    await this.repo.ensureCatalogSeeded();
     const updated = await this.repo.updateResource(resourceId, repoPatch);
     return this.stripInternalResource(updated);
   }
@@ -1076,6 +1099,12 @@ export class LmsStore {
     idempotencyKey: string,
     todayIST?: string
   ): Promise<AssessmentAttemptRecord> {
+    if (user.role !== 'student') {
+      throw new LmsHttpError(
+        403,
+        'Only active, email-verified student profiles may submit assessment attempts.'
+      );
+    }
     if (!isValidIdempotencyKey(idempotencyKey)) {
       throw new LmsHttpError(
         400,
@@ -1298,6 +1327,7 @@ export class LmsStore {
   // Faculty Test Review, Editing, Approval & Publishing
   // ---------------------------------------------------------------------------
   public async listAllTestsForFaculty(): Promise<AssessmentDefinition[]> {
+    await this.repo.ensureCatalogSeeded();
     return this.repo.listAssessments();
   }
 
@@ -1311,6 +1341,7 @@ export class LmsStore {
       title?: string;
     }
   ): Promise<AssessmentDefinition> {
+    await this.repo.ensureCatalogSeeded();
     return this.repo.updateAssessment(testId, patch);
   }
 
@@ -1324,6 +1355,7 @@ export class LmsStore {
       >
     >
   ): Promise<AssessmentQuestion> {
+    await this.repo.ensureCatalogSeeded();
     return this.repo.updateAssessmentQuestion(testId, questionId, patch);
   }
 
@@ -1332,6 +1364,7 @@ export class LmsStore {
     unitNumber?: number;
     publish: boolean;
   }) {
+    await this.repo.ensureCatalogSeeded();
     return this.repo.approveAndPublishBatch(filter);
   }
 

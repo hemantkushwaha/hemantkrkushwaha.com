@@ -222,11 +222,21 @@ export class InMemoryPgHarness implements LmsRepository {
     mobileNumber: string;
     password: string;
   }): Promise<{ token: string; user: StoredProfileRecord }> {
-    await this.ensureCatalogSeeded();
+    const email = input.email.trim().toLowerCase();
+    for (const row of this.profiles.values()) {
+      if (row.profile.email === email) {
+        if (row.profile.role === 'student') {
+          throw new LmsHttpError(
+            403,
+            'SECURITY_ERROR: Existing student account cannot be escalated to faculty.'
+          );
+        }
+        throw new LmsHttpError(409, 'An institutional account with this email already exists.');
+      }
+    }
     if (await this.hasFacultyAccount()) {
       throw new LmsHttpError(409, 'Faculty administrator account is already configured.');
     }
-    const email = input.email.trim().toLowerCase();
     const accountId = crypto.randomUUID();
     const authUserId = crypto.randomUUID();
     const profile: StoredProfileRecord = {
@@ -241,10 +251,7 @@ export class InMemoryPgHarness implements LmsRepository {
       emailVerified: true,
       mobileVerified: false,
       registeredAt: new Date().toISOString(),
-      enrollments: [
-        { courseCode: 'CSE407', section: 'A', status: 'active', enrolledAt: new Date().toISOString() },
-        { courseCode: 'CSE407P', section: 'A1', status: 'active', enrolledAt: new Date().toISOString() },
-      ],
+      enrollments: [],
     };
     this.profiles.set(accountId, {
       profile,
@@ -254,6 +261,7 @@ export class InMemoryPgHarness implements LmsRepository {
     });
     const token = `pg-jwt-${crypto.randomUUID()}`;
     this.sessions.set(token, authUserId);
+    await this.ensureCatalogSeeded();
     return { token, user: structuredClone(profile) };
   }
 
@@ -265,7 +273,6 @@ export class InMemoryPgHarness implements LmsRepository {
     password: string;
     enrollments: CourseEnrollmentRecord[];
   }): Promise<{ user: StoredProfileRecord; previewVerificationCode?: string }> {
-    await this.ensureCatalogSeeded();
     const roll = normalizeRoll(input.universityRollNumber);
     const email = input.email.trim().toLowerCase();
 
@@ -383,10 +390,12 @@ export class InMemoryPgHarness implements LmsRepository {
       registeredAt: new Date().toISOString(),
       enrollments:
         input.enrollments ??
-        [
-          { courseCode: 'CSE407', section: 'A', status: 'active', enrolledAt: new Date().toISOString() },
-          { courseCode: 'CSE407P', section: 'A1', status: 'active', enrolledAt: new Date().toISOString() },
-        ],
+        (input.role === 'student'
+          ? [
+              { courseCode: 'CSE407', section: 'A', status: 'active', enrolledAt: new Date().toISOString() },
+              { courseCode: 'CSE407P', section: 'A1', status: 'active', enrolledAt: new Date().toISOString() },
+            ]
+          : []),
     };
     this.profiles.set(accountId, {
       profile,
@@ -407,18 +416,60 @@ export class InMemoryPgHarness implements LmsRepository {
   public async loginWithPassword(
     emailRaw: string,
     password: string,
-    _options?: { allowFacultyEnvBootstrap?: boolean }
+    options?: { allowFacultyEnvBootstrap?: boolean }
   ): Promise<{ token: string; refreshToken?: string; user: StoredProfileRecord }> {
-    await this.ensureCatalogSeeded();
+    const allowBootstrap = options?.allowFacultyEnvBootstrap !== false;
     const email = emailRaw.trim().toLowerCase();
     const entry = Array.from(this.profiles.values()).find((r) => r.profile.email === email);
+
+    const envEmail = process.env.FACULTY_ADMIN_EMAIL?.trim().toLowerCase();
+    const envPass = process.env.FACULTY_ADMIN_PASSWORD?.trim();
+    const matchesEnvBootstrap =
+      allowBootstrap &&
+      Boolean(envEmail && envPass && envPass.length >= 8 && email === envEmail && password === envPass);
+
     if (!entry) {
       const orphanHash = this.orphanedAuthCredentials.get(email);
       if (orphanHash && verifyPasswordScrypt(password, orphanHash)) {
         throw new LmsHttpError(403, 'Account profile is not initialized in the LMS database.');
       }
+      if (matchesEnvBootstrap && !(await this.hasFacultyAccount())) {
+        const accountId = crypto.randomUUID();
+        const authUserId = crypto.randomUUID();
+        const profile: StoredProfileRecord = {
+          accountId,
+          authUserId,
+          role: 'faculty',
+          universityRollNumber: null,
+          fullName: 'Mr. Hemant Kr. Kushwaha',
+          email,
+          mobileNumber: 'Faculty Office',
+          accountStatus: 'active',
+          emailVerified: true,
+          mobileVerified: false,
+          registeredAt: new Date().toISOString(),
+          enrollments: [],
+        };
+        this.profiles.set(accountId, {
+          profile,
+          passwordHash: hashPasswordScrypt(password),
+          verificationCodeHash: null,
+          verificationExpiresAt: null,
+        });
+        const token = `pg-jwt-${crypto.randomUUID()}`;
+        this.sessions.set(token, authUserId);
+        return { token, user: structuredClone(profile) };
+      }
       throw new LmsHttpError(401, 'Invalid email or password.');
     }
+
+    if (matchesEnvBootstrap && entry.profile.role === 'student') {
+      throw new LmsHttpError(
+        403,
+        'SECURITY_ERROR: Existing student account cannot be escalated to faculty.'
+      );
+    }
+
     if (!verifyPasswordScrypt(password, entry.passwordHash)) {
       throw new LmsHttpError(401, 'Invalid email or password.');
     }
@@ -530,6 +581,7 @@ export class InMemoryPgHarness implements LmsRepository {
 
     for (const row of this.profiles.values()) {
       if (
+        row.profile.role === 'student' &&
         row.profile.universityRollNumber === roll &&
         !row.profile.enrollments.some((e) => e.courseCode === input.courseCode)
       ) {
@@ -555,14 +607,12 @@ export class InMemoryPgHarness implements LmsRepository {
   }
 
   public async listLectureScheduleOverrides(): Promise<Map<string, LectureScheduleOverride>> {
-    await this.ensureCatalogSeeded();
     return new Map(
       Array.from(this.lectureSchedules.entries()).map(([k, v]) => [k, structuredClone(v)])
     );
   }
 
   public async listLabScheduleOverrides(): Promise<Map<string, LectureScheduleOverride>> {
-    await this.ensureCatalogSeeded();
     return new Map(
       Array.from(this.labSchedules.entries()).map(([k, v]) => [k, structuredClone(v)])
     );
@@ -602,7 +652,6 @@ export class InMemoryPgHarness implements LmsRepository {
   }
 
   public async listAnnouncements(courseCode?: CourseCode): Promise<FacultyAnnouncement[]> {
-    await this.ensureCatalogSeeded();
     return this.announcements
       .filter((a) => !courseCode || a.courseCode === courseCode)
       .map((a) => structuredClone(a))
@@ -630,12 +679,10 @@ export class InMemoryPgHarness implements LmsRepository {
   }
 
   public async listResources(): Promise<InternalResourceRecord[]> {
-    await this.ensureCatalogSeeded();
     return Array.from(this.resources.values()).map((r) => structuredClone(r));
   }
 
   public async getResourceById(resourceId: string): Promise<InternalResourceRecord | null> {
-    await this.ensureCatalogSeeded();
     const res = this.resources.get(resourceId);
     return res ? structuredClone(res) : null;
   }
@@ -670,12 +717,10 @@ export class InMemoryPgHarness implements LmsRepository {
   }
 
   public async listAssessments(): Promise<AssessmentDefinition[]> {
-    await this.ensureCatalogSeeded();
     return Array.from(this.assessments.values()).map((a) => structuredClone(a));
   }
 
   public async getAssessmentById(testId: string): Promise<AssessmentDefinition | null> {
-    await this.ensureCatalogSeeded();
     const t = this.assessments.get(testId);
     return t ? structuredClone(t) : null;
   }
@@ -783,8 +828,6 @@ export class InMemoryPgHarness implements LmsRepository {
     idempotencyKey: string;
     todayIST?: string;
   }): Promise<AssessmentAttemptRecord> {
-    await this.ensureCatalogSeeded();
-
     const row = Array.from(this.profiles.values()).find(
       (r) => r.profile.authUserId === input.authUserId
     );
@@ -795,6 +838,13 @@ export class InMemoryPgHarness implements LmsRepository {
       throw new LmsHttpError(
         403,
         'FORBIDDEN_INACTIVE_ACCOUNT: Active and email-verified account required.'
+      );
+    }
+
+    if (row.profile.role !== 'student') {
+      throw new LmsHttpError(
+        403,
+        'FORBIDDEN_ROLE: Only active, email-verified student profiles may submit assessment attempts.'
       );
     }
 
@@ -812,72 +862,70 @@ export class InMemoryPgHarness implements LmsRepository {
 
       const todayIST = input.todayIST ?? getTodayIST();
 
-      if (profile.role === 'student') {
-        const enrolled = profile.enrollments.some(
-          (e) => e.courseCode === test.courseCode && e.status === 'active'
+      const enrolled = profile.enrollments.some(
+        (e) => e.courseCode === test.courseCode && e.status === 'active'
+      );
+      if (!enrolled) {
+        throw new LmsHttpError(403, `FORBIDDEN_NOT_ENROLLED: Not enrolled in ${test.courseCode}.`);
+      }
+      if (!test.isPublished || test.approvalStatus !== 'faculty_approved') {
+        throw new LmsHttpError(
+          403,
+          'FORBIDDEN_NOT_PUBLISHED: Awaiting faculty approval and publication.'
         );
-        if (!enrolled) {
-          throw new LmsHttpError(403, `FORBIDDEN_NOT_ENROLLED: Not enrolled in ${test.courseCode}.`);
-        }
-        if (!test.isPublished || test.approvalStatus !== 'faculty_approved') {
-          throw new LmsHttpError(
-            403,
-            'FORBIDDEN_NOT_PUBLISHED: Awaiting faculty approval and publication.'
-          );
-        }
+      }
 
-        if (test.kind === 'lecture' && test.lectureNumber) {
-          const ov = this.lectureSchedules.get(`CSE407::${test.lectureNumber}`);
+      if (test.kind === 'lecture' && test.lectureNumber) {
+        const ov = this.lectureSchedules.get(`CSE407::${test.lectureNumber}`);
+        const unlocked =
+          ov?.releaseOverride === 'released' ||
+          (ov?.releaseOverride === 'calendar' &&
+            (ov.rescheduledDateISO || ov.plannedDateISO) <= todayIST);
+        if (!unlocked) {
+          throw new LmsHttpError(403, 'FORBIDDEN_LOCKED: Lecture assessment is locked.');
+        }
+      } else if (test.kind === 'unit' && test.unitNumber) {
+        const unitLecs = THEORY_LECTURES.filter((l) => l.unitNumber === test.unitNumber);
+        const allUnlocked = unitLecs.every((l) => {
+          const ov = this.lectureSchedules.get(`CSE407::${l.lectureNumber}`);
+          return (
+            ov?.releaseOverride === 'released' ||
+            (ov?.releaseOverride === 'calendar' &&
+              (ov.rescheduledDateISO || ov.plannedDateISO) <= todayIST)
+          );
+        });
+        if (!allUnlocked) {
+          throw new LmsHttpError(403, 'FORBIDDEN_LOCKED: Unit assessment is locked.');
+        }
+        if (test.settings.requireLectureTestsCompleted) {
+          const unitLecTests = Array.from(this.assessments.values()).filter(
+            (a) =>
+              a.kind === 'lecture' &&
+              a.unitNumber === test.unitNumber &&
+              a.isPublished &&
+              a.approvalStatus === 'faculty_approved'
+          );
+          const completed = new Set(
+            this.attempts
+              .filter((at) => at.studentAccountId === profile.accountId && at.testKind === 'lecture')
+              .map((at) => at.testId)
+          );
+          if (unitLecTests.some((lt) => !completed.has(lt.id))) {
+            throw new LmsHttpError(
+              403,
+              'FORBIDDEN_PREREQUISITE: Complete remaining lecture tests in this unit first.'
+            );
+          }
+        }
+      } else if (test.kind === 'lab') {
+        if (test.labNumber) {
+          const ov = this.labSchedules.get(`CSE407P::${test.labNumber}`);
           const unlocked =
             ov?.releaseOverride === 'released' ||
             (ov?.releaseOverride === 'calendar' &&
               (ov.rescheduledDateISO || ov.plannedDateISO) <= todayIST);
           if (!unlocked) {
-            throw new LmsHttpError(403, 'FORBIDDEN_LOCKED: Lecture assessment is locked.');
-          }
-        } else if (test.kind === 'unit' && test.unitNumber) {
-          const unitLecs = THEORY_LECTURES.filter((l) => l.unitNumber === test.unitNumber);
-          const allUnlocked = unitLecs.every((l) => {
-            const ov = this.lectureSchedules.get(`CSE407::${l.lectureNumber}`);
-            return (
-              ov?.releaseOverride === 'released' ||
-              (ov?.releaseOverride === 'calendar' &&
-                (ov.rescheduledDateISO || ov.plannedDateISO) <= todayIST)
-            );
-          });
-          if (!allUnlocked) {
-            throw new LmsHttpError(403, 'FORBIDDEN_LOCKED: Unit assessment is locked.');
-          }
-          if (test.settings.requireLectureTestsCompleted) {
-            const unitLecTests = Array.from(this.assessments.values()).filter(
-              (a) =>
-                a.kind === 'lecture' &&
-                a.unitNumber === test.unitNumber &&
-                a.isPublished &&
-                a.approvalStatus === 'faculty_approved'
-            );
-            const completed = new Set(
-              this.attempts
-                .filter((at) => at.studentAccountId === profile.accountId && at.testKind === 'lecture')
-                .map((at) => at.testId)
-            );
-            if (unitLecTests.some((lt) => !completed.has(lt.id))) {
-              throw new LmsHttpError(
-                403,
-                'FORBIDDEN_PREREQUISITE: Complete remaining lecture tests in this unit first.'
-              );
-            }
-          }
-        } else if (test.kind === 'lab') {
-          if (test.labNumber) {
-            const ov = this.labSchedules.get(`CSE407P::${test.labNumber}`);
-            const unlocked =
-              ov?.releaseOverride === 'released' ||
-              (ov?.releaseOverride === 'calendar' &&
-                (ov.rescheduledDateISO || ov.plannedDateISO) <= todayIST);
-            if (!unlocked) {
-              throw new LmsHttpError(403, 'FORBIDDEN_LOCKED: Lab assessment is locked.');
-            }
+            throw new LmsHttpError(403, 'FORBIDDEN_LOCKED: Lab assessment is locked.');
           }
         }
       }

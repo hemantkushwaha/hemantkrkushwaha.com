@@ -37,12 +37,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_lab_attempts_student_test_idempotency
   WHERE idempotency_key IS NOT NULL;
 
 -- 2. Hardened Atomic, Idempotent, Server-Graded Assessment Submission RPC
+DROP FUNCTION IF EXISTS public.lms_submit_attempt_atomic(uuid, text, jsonb, text, date);
+
 CREATE OR REPLACE FUNCTION public.lms_submit_attempt_atomic(
   p_auth_user_id uuid,
   p_test_id text,
   p_answers jsonb,
-  p_idempotency_key text,
-  p_today_ist date DEFAULT NULL
+  p_idempotency_key text
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -129,9 +130,9 @@ BEGIN
     RAISE EXCEPTION 'INVALID_INPUT: Valid idempotency_key (8-128 safe characters) is required.' USING ERRCODE = '22023';
   END IF;
 
-  v_ist_date := COALESCE(p_today_ist, (now() AT TIME ZONE 'Asia/Kolkata')::date);
+  v_ist_date := (now() AT TIME ZONE 'Asia/Kolkata')::date;
 
-  -- 3. Resolve & verify active, email-verified profile strictly from auth_user_id
+  -- 3. Resolve & verify active, email-verified STUDENT profile strictly from auth_user_id
   SELECT id, role, account_status, email_verified
   INTO v_profile
   FROM public.student_profiles
@@ -139,15 +140,15 @@ BEGIN
   LIMIT 1;
 
   IF NOT FOUND THEN
-    RAISE EXCEPTION 'UNAUTHORIZED_PROFILE: No student or faculty profile matches this session.' USING ERRCODE = '42501';
+    RAISE EXCEPTION 'UNAUTHORIZED_PROFILE: No student profile matches this session.' USING ERRCODE = '42501';
   END IF;
 
   IF v_profile.account_status <> 'active' OR v_profile.email_verified IS DISTINCT FROM true THEN
-    RAISE EXCEPTION 'FORBIDDEN_INACTIVE_ACCOUNT: Active and email-verified account required.' USING ERRCODE = '42501';
+    RAISE EXCEPTION 'FORBIDDEN_INACTIVE_ACCOUNT: Active and email-verified student account required.' USING ERRCODE = '42501';
   END IF;
 
-  IF v_profile.role NOT IN ('student', 'faculty', 'admin') THEN
-    RAISE EXCEPTION 'FORBIDDEN_ROLE: Unauthorized profile role.' USING ERRCODE = '42501';
+  IF v_profile.role <> 'student' THEN
+    RAISE EXCEPTION 'FORBIDDEN_ROLE: Only active, email-verified student profiles may submit assessment attempts.' USING ERRCODE = '42501';
   END IF;
 
   -- 4. Serialize concurrent submissions for this verified student + assessment
@@ -267,101 +268,99 @@ BEGIN
     RAISE EXCEPTION 'TEST_NOT_FOUND: Assessment % not found.', p_test_id USING ERRCODE = 'P0002';
   END IF;
 
-  -- 6. Validate student enrollment, approval/publication, and IST calendar unlock
-  IF v_profile.role = 'student' THEN
-    IF NOT EXISTS (
+  -- 6. Unconditionally validate student enrollment, approval/publication, and IST calendar unlock
+  IF NOT EXISTS (
+    SELECT 1
+    FROM public.course_enrollments ce
+    WHERE ce.student_id = v_profile.id
+      AND ce.course_code = v_course_code
+      AND ce.enrollment_status = 'active'
+  ) THEN
+    RAISE EXCEPTION 'FORBIDDEN_NOT_ENROLLED: Student is not enrolled in course %.', v_course_code USING ERRCODE = '42501';
+  END IF;
+
+  IF v_is_published IS DISTINCT FROM true OR v_approval_status <> 'faculty_approved' THEN
+    RAISE EXCEPTION 'FORBIDDEN_NOT_PUBLISHED: Awaiting faculty approval and publication.' USING ERRCODE = '42501';
+  END IF;
+
+  IF v_kind = 'lecture' THEN
+    SELECT EXISTS (
       SELECT 1
-      FROM public.course_enrollments ce
-      WHERE ce.student_id = v_profile.id
-        AND ce.course_code = v_course_code
-        AND ce.enrollment_status = 'active'
-    ) THEN
-      RAISE EXCEPTION 'FORBIDDEN_NOT_ENROLLED: Student is not enrolled in course %.', v_course_code USING ERRCODE = '42501';
-    END IF;
+      FROM public.lectures l
+      WHERE l.course_code = v_course_code
+        AND l.lecture_number = v_lecture_number
+        AND (
+          l.release_override = 'released'
+          OR (l.release_override = 'calendar' AND COALESCE(l.rescheduled_date, l.planned_date) <= v_ist_date)
+        )
+    ) INTO v_is_unlocked;
 
-    IF v_is_published IS DISTINCT FROM true OR v_approval_status <> 'faculty_approved' THEN
-      RAISE EXCEPTION 'FORBIDDEN_NOT_PUBLISHED: Awaiting faculty approval and publication.' USING ERRCODE = '42501';
+    IF NOT v_is_unlocked THEN
+      RAISE EXCEPTION 'FORBIDDEN_LOCKED: Lecture assessment is locked until its IST release date.' USING ERRCODE = '42501';
     END IF;
-
-    IF v_kind = 'lecture' THEN
-      SELECT EXISTS (
-        SELECT 1
-        FROM public.lectures l
+  ELSIF v_kind = 'unit' THEN
+    SELECT (
+      EXISTS (
+        SELECT 1 FROM public.lectures l
+        WHERE l.course_code = v_course_code AND l.unit_number = v_unit_number
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM public.lectures l
         WHERE l.course_code = v_course_code
-          AND l.lecture_number = v_lecture_number
-          AND (
+          AND l.unit_number = v_unit_number
+          AND NOT (
             l.release_override = 'released'
             OR (l.release_override = 'calendar' AND COALESCE(l.rescheduled_date, l.planned_date) <= v_ist_date)
           )
-      ) INTO v_is_unlocked;
+      )
+    ) INTO v_is_unlocked;
 
-      IF NOT v_is_unlocked THEN
-        RAISE EXCEPTION 'FORBIDDEN_LOCKED: Lecture assessment is locked until its IST release date.' USING ERRCODE = '42501';
-      END IF;
-    ELSIF v_kind = 'unit' THEN
-      SELECT (
-        EXISTS (
-          SELECT 1 FROM public.lectures l
-          WHERE l.course_code = v_course_code AND l.unit_number = v_unit_number
-        )
+    IF NOT v_is_unlocked THEN
+      RAISE EXCEPTION 'FORBIDDEN_LOCKED: Unit assessment unlocks after all lectures in this unit reach their release date.' USING ERRCODE = '42501';
+    END IF;
+
+    IF v_require_lec_tests THEN
+      SELECT COUNT(*) INTO v_missing_unit_tests
+      FROM public.lecture_tests lt
+      WHERE lt.course_code = v_course_code
+        AND lt.unit_number = v_unit_number
+        AND lt.is_published = true
+        AND lt.approval_status = 'faculty_approved'
         AND NOT EXISTS (
-          SELECT 1 FROM public.lectures l
-          WHERE l.course_code = v_course_code
-            AND l.unit_number = v_unit_number
-            AND NOT (
-              l.release_override = 'released'
-              OR (l.release_override = 'calendar' AND COALESCE(l.rescheduled_date, l.planned_date) <= v_ist_date)
-            )
-        )
+          SELECT 1 FROM public.test_attempts ta
+          WHERE ta.student_id = v_profile.id AND ta.test_id = lt.id
+        );
+
+      IF v_missing_unit_tests > 0 THEN
+        RAISE EXCEPTION 'FORBIDDEN_PREREQUISITE: Complete remaining lecture test(s) in this unit before submitting.' USING ERRCODE = '42501';
+      END IF;
+    END IF;
+  ELSIF v_kind = 'lab' THEN
+    IF v_lab_number IS NOT NULL THEN
+      SELECT EXISTS (
+        SELECT 1
+        FROM public.lab_sessions ls
+        WHERE ls.course_code = v_course_code
+          AND ls.lab_number = v_lab_number
+          AND (
+            ls.release_override = 'released'
+            OR (ls.release_override = 'calendar' AND COALESCE(ls.rescheduled_date, ls.planned_date) <= v_ist_date)
+          )
       ) INTO v_is_unlocked;
+    ELSE
+      SELECT NOT EXISTS (
+        SELECT 1
+        FROM public.lab_sessions ls
+        WHERE ls.course_code = v_course_code
+          AND NOT (
+            ls.release_override = 'released'
+            OR (ls.release_override = 'calendar' AND COALESCE(ls.rescheduled_date, ls.planned_date) <= v_ist_date)
+          )
+      ) INTO v_is_unlocked;
+    END IF;
 
-      IF NOT v_is_unlocked THEN
-        RAISE EXCEPTION 'FORBIDDEN_LOCKED: Unit assessment unlocks after all lectures in this unit reach their release date.' USING ERRCODE = '42501';
-      END IF;
-
-      IF v_require_lec_tests THEN
-        SELECT COUNT(*) INTO v_missing_unit_tests
-        FROM public.lecture_tests lt
-        WHERE lt.course_code = v_course_code
-          AND lt.unit_number = v_unit_number
-          AND lt.is_published = true
-          AND lt.approval_status = 'faculty_approved'
-          AND NOT EXISTS (
-            SELECT 1 FROM public.test_attempts ta
-            WHERE ta.student_id = v_profile.id AND ta.test_id = lt.id
-          );
-
-        IF v_missing_unit_tests > 0 THEN
-          RAISE EXCEPTION 'FORBIDDEN_PREREQUISITE: Complete remaining lecture test(s) in this unit before submitting.' USING ERRCODE = '42501';
-        END IF;
-      END IF;
-    ELSIF v_kind = 'lab' THEN
-      IF v_lab_number IS NOT NULL THEN
-        SELECT EXISTS (
-          SELECT 1
-          FROM public.lab_sessions ls
-          WHERE ls.course_code = v_course_code
-            AND ls.lab_number = v_lab_number
-            AND (
-              ls.release_override = 'released'
-              OR (ls.release_override = 'calendar' AND COALESCE(ls.rescheduled_date, ls.planned_date) <= v_ist_date)
-            )
-        ) INTO v_is_unlocked;
-      ELSE
-        SELECT NOT EXISTS (
-          SELECT 1
-          FROM public.lab_sessions ls
-          WHERE ls.course_code = v_course_code
-            AND NOT (
-              ls.release_override = 'released'
-              OR (ls.release_override = 'calendar' AND COALESCE(ls.rescheduled_date, ls.planned_date) <= v_ist_date)
-            )
-        ) INTO v_is_unlocked;
-      END IF;
-
-      IF NOT v_is_unlocked THEN
-        RAISE EXCEPTION 'FORBIDDEN_LOCKED: Lab assessment is locked until its IST release date.' USING ERRCODE = '42501';
-      END IF;
+    IF NOT v_is_unlocked THEN
+      RAISE EXCEPTION 'FORBIDDEN_LOCKED: Lab assessment is locked until its IST release date.' USING ERRCODE = '42501';
     END IF;
   END IF;
 
@@ -531,5 +530,5 @@ END;
 $$;
 
 -- Strictly restrict execution to server-side service_role only
-REVOKE ALL ON FUNCTION public.lms_submit_attempt_atomic(uuid, text, jsonb, text, date) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.lms_submit_attempt_atomic(uuid, text, jsonb, text, date) TO service_role;
+REVOKE ALL ON FUNCTION public.lms_submit_attempt_atomic(uuid, text, jsonb, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.lms_submit_attempt_atomic(uuid, text, jsonb, text) TO service_role;

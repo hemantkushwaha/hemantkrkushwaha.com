@@ -28,6 +28,7 @@ export interface LmsAuthStatusResponse {
   supabaseConfigured: boolean;
   supabaseAuthConfigured?: boolean;
   databaseConfigured?: boolean;
+  migrationsRequired?: boolean;
   smsOtpConfigured: boolean;
   rosterCount: number;
   timezone: string;
@@ -187,6 +188,30 @@ export function setLmsUnauthorizedHandler(handler: (() => void) | null) {
   unauthorizedHandler = handler;
 }
 
+function extractApiErrorMessage(data: any, status: number): string {
+  const candidates = [data?.error, data?.message];
+  for (const raw of candidates) {
+    if (typeof raw === 'string' && raw.trim()) {
+      return raw.trim();
+    }
+    if (raw && typeof raw === 'object') {
+      if (typeof raw.message === 'string' && raw.message.trim()) return raw.message.trim();
+      if (typeof raw.error === 'string' && raw.error.trim()) return raw.error.trim();
+      if (typeof raw.details === 'string' && raw.details.trim()) return raw.details.trim();
+      try {
+        const serialized = JSON.stringify(raw);
+        if (serialized && serialized !== '{}') return serialized;
+      } catch {
+        // ignore serialization error
+      }
+    }
+  }
+  if (status === 503) {
+    return 'LMS PostgreSQL database tables are unavailable or not yet migrated. Please verify Supabase migrations.';
+  }
+  return `Request failed (${status})`;
+}
+
 async function requestJson<T>(
   path: string,
   options: {
@@ -218,7 +243,7 @@ async function requestJson<T>(
     if (res.status === 401 && !options.skipUnauthorizedNotify && unauthorizedHandler) {
       unauthorizedHandler();
     }
-    throw new LmsApiError(res.status, data?.error || `Request failed (${res.status})`);
+    throw new LmsApiError(res.status, extractApiErrorMessage(data, res.status));
   }
   return data as T;
 }

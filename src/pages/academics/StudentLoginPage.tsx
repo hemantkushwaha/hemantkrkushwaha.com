@@ -57,6 +57,7 @@ export function StudentLoginPage() {
 
   const {
     loadingStatus,
+    authStatus,
     isAuthenticated,
     isFaculty,
     loginStudent,
@@ -114,7 +115,7 @@ export function StudentLoginPage() {
       navigate(getSafeStudentRedirectTarget(), { replace: true });
     } catch (err) {
       const msg =
-        err instanceof LmsApiError
+        err instanceof LmsApiError && typeof err.message === 'string' && err.message !== '[object Object]'
           ? err.message
           : 'Unable to sign in. Please verify your roll number or email and password.';
       setError(msg);
@@ -303,6 +304,21 @@ export function StudentLoginPage() {
                 <span>Verify Email</span>
               </button>
             </div>
+
+            {authStatus?.migrationsRequired && (
+              <div
+                role="status"
+                className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-xs sm:text-sm text-amber-950 flex items-start gap-2.5"
+              >
+                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="space-y-1">
+                  <p className="font-semibold">LMS Database Tables Not Created Yet</p>
+                  <p>
+                    Supabase is connected, but the LMS SQL migrations have not been executed yet. Student activation and sign-in will activate immediately once the instructor runs the LMS schema migrations.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {error && (
               <div

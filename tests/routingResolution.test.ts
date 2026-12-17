@@ -26,6 +26,16 @@ async function runRoutingTests() {
   assert.equal(convertRewrite.destination, '/api/google-drive/files/[fileId]/convert');
   console.log('  ✅ PASS: 1.2 Explicit convert endpoint rewrite exists and maps to serverless path');
 
+  const lmsRewrite = vercelConfig.rewrites.find(
+    (r: any) => r.source === '/api/lms/:path*'
+  );
+  assert.ok(lmsRewrite, 'Must contain explicit rewrite for /api/lms/:path*');
+  assert.equal(lmsRewrite.destination, '/api/lms/[...path]');
+  const lmsIdx = vercelConfig.rewrites.findIndex((r: any) => r.source === '/api/lms/:path*');
+  const spaIdx = vercelConfig.rewrites.findIndex((r: any) => r.destination === '/index.html');
+  assert.ok(lmsIdx >= 0 && spaIdx > lmsIdx, 'LMS rewrite must precede SPA fallback rewrite');
+  console.log('  ✅ PASS: 1.3 Explicit /api/lms/:path* rewrite exists before SPA fallback');
+
   // Verify SPA fallback does not intercept /api routes
   const spaFallback = vercelConfig.rewrites.find(
     (r: any) => r.destination === '/index.html'
@@ -64,11 +74,14 @@ async function runRoutingTests() {
     '/api/auth/google/connection-status',
     '/api/automation/ingest',
     '/api/ingest/content',
+    '/api/lms/auth/status',
+    '/api/lms/auth/student/login',
+    '/api/lms/courses/CSE407/calendar',
   ];
   for (const route of apiRoutes) {
     assert.doesNotMatch(route, /^\/((?!api\/).*)?$/, `API route ${route} must NOT match SPA fallback`);
   }
-  console.log('  ✅ PASS: 3. API routes (/api/google-drive/files, /preview, /auth, /ingest) bypass SPA fallback');
+  console.log('  ✅ PASS: 3. API routes (/api/google-drive/files, /preview, /auth, /ingest, /lms) bypass SPA fallback');
 
   // Verify serverless files exist on disk
   const previewServerlessPath = path.join(process.cwd(), 'api/google-drive/files/[fileId]/preview.ts');
@@ -79,6 +92,9 @@ async function runRoutingTests() {
 
   const filesServerlessPath = path.join(process.cwd(), 'api/google-drive/files.ts');
   assert.ok(fs.existsSync(filesServerlessPath), 'api/google-drive/files.ts must exist');
+
+  const lmsServerlessPath = path.join(process.cwd(), 'api/lms/[...path].ts');
+  assert.ok(fs.existsSync(lmsServerlessPath), 'api/lms/[...path].ts must exist');
   console.log('  ✅ PASS: 4. Serverless function source files exist at target locations');
 
   console.log('================================================================');

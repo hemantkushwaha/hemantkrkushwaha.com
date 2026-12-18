@@ -1,46 +1,41 @@
 -- ==============================================================================
--- Hemant Kumar Kushwaha Knowledge Platform (hemantkrkushwaha.com)
--- Additive Schema Hardening: Normalized Email Uniqueness on public.student_profiles
+-- Hemant Kumar Kushwaha Knowledge Platform
+-- Migration 3: Normalized Email Uniqueness for LMS Student Profiles
 --
--- SAFETY & SCOPE:
---   - Additive ONLY: does NOT modify 20261215000000_generative_ai_lms_schema.sql,
---     20261216000000_lms_atomic_idempotent_submit.sql, or unrelated constraints.
---   - Does NOT touch visitor counter, Google OAuth, or private 'content-files' storage.
---   - Runs an explicit duplicate preflight check BEFORE index creation.
---   - If duplicates exist under lower(trim(email)), aborts immediately with a clear
---     error so an administrator resolves them explicitly (never deletes, merges, or
---     mutates existing profile rows).
---   - Idempotent & safe to re-run (CREATE UNIQUE INDEX IF NOT EXISTS).
+-- PURPOSE:
+--   Prevent duplicate student profiles whose email addresses differ only by
+--   capitalization or surrounding whitespace.
+--
+-- SAFETY:
+--   - Requires Migration 1 (student_profiles table) to have been executed.
+--   - Performs a duplicate preflight before creating the unique index.
+--   - If normalized duplicates exist, raises an exception and does not create
+--     the index. Resolve duplicates deliberately; do not delete records blindly.
+--   - Does not modify existing profile rows or other website tables.
+--   - Safe to re-run when the same index already exists.
 -- ==============================================================================
 
--- 1. Preflight duplicate check: abort cleanly if any normalized email collisions exist
 DO $$
 DECLARE
-  v_duplicate_groups integer := 0;
-  v_duplicate_summary text := '';
+  normalized_duplicate_count bigint;
 BEGIN
-  SELECT
-    COUNT(*),
-    COALESCE(
-      string_agg(dup.normalized_email || ' (' || dup.row_count || ' rows)', ', ' ORDER BY dup.normalized_email),
-      ''
-    )
-  INTO v_duplicate_groups, v_duplicate_summary
+  SELECT COUNT(*)
+    INTO normalized_duplicate_count
   FROM (
-    SELECT lower(trim(email)) AS normalized_email, COUNT(*) AS row_count
+    SELECT lower(trim(email)) AS normalized_email
     FROM public.student_profiles
+    WHERE email IS NOT NULL
     GROUP BY lower(trim(email))
     HAVING COUNT(*) > 1
-  ) AS dup;
+  ) AS duplicate_emails;
 
-  IF v_duplicate_groups > 0 THEN
+  IF normalized_duplicate_count > 0 THEN
     RAISE EXCEPTION
-      'NORMALIZED_EMAIL_DUPLICATES_FOUND: % duplicate normalized email group(s) exist in public.student_profiles [%]. Migration aborted safely without modifying any rows. An administrator must inspect and resolve duplicate profiles explicitly before creating idx_student_profiles_email_normalized_unique.',
-      v_duplicate_groups, v_duplicate_summary
-      USING ERRCODE = '23505';
+      'NORMALIZED_EMAIL_DUPLICATES_FOUND: % normalized email group(s) exist in public.student_profiles. Resolve these duplicates before applying this migration.',
+      normalized_duplicate_count;
   END IF;
-END $$;
+END;
+$$;
 
--- 2. Enforce case-insensitive and whitespace-trimmed email uniqueness at the database layer
 CREATE UNIQUE INDEX IF NOT EXISTS idx_student_profiles_email_normalized_unique
   ON public.student_profiles (lower(trim(email)));

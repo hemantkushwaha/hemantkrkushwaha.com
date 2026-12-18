@@ -30,7 +30,7 @@
 DO $$
 DECLARE
   -- REQUIRED: Replace every placeholder below before executing
-  v_faculty_email  text := lower(trim('heamntsrmit@gmail.com'));
+  v_faculty_email  text := lower(trim('hemantsrmit@gmail.com'));
   v_faculty_name   text := trim('Hemant Kr. Kushwaha');
   v_faculty_mobile text := trim('8853291370');
 

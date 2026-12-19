@@ -26,7 +26,14 @@ import { FacultyPortalPage } from './pages/academics/FacultyPortalPage';
 import { WritingBooksPage } from './pages/writings/WritingBooksPage';
 import { PaidServicesPage } from './pages/platform/PaidServicesPage';
 import { ProductDetailPage } from './pages/platform/ProductDetailPage';
+import { PlatformLoginPage } from './pages/platform/PlatformLoginPage';
+import { PlatformRegisterPage } from './pages/platform/PlatformRegisterPage';
+import { PlatformVerifyEmailPage } from './pages/platform/PlatformVerifyEmailPage';
+import { PlatformAccountPage } from './pages/platform/PlatformAccountPage';
+import { PlatformDashboardPage } from './pages/platform/PlatformDashboardPage';
+import { PlatformOrderStatusPage } from './pages/platform/PlatformOrderStatusPage';
 import { LmsAuthProvider } from './context/LmsAuthContext';
+import { PlatformAuthProvider } from './context/PlatformAuthContext';
 import { Container } from './components/common/Container';
 import { Compass } from 'lucide-react';
 
@@ -52,6 +59,44 @@ function PageRouter() {
         decodedSlug = rawSlug;
       }
       return <ProductDetailPage slug={decodedSlug} key={decodedSlug} />;
+    }
+  }
+
+  // Isolated Paid Services Learner Authentication routes
+  if (path === '/paid-services/login') {
+    return <PlatformLoginPage />;
+  }
+
+  if (path === '/paid-services/register') {
+    return <PlatformRegisterPage />;
+  }
+
+  if (path === '/paid-services/verify' || path === '/learn/verify-email') {
+    return <PlatformVerifyEmailPage />;
+  }
+
+  if (path === '/paid-services/account') {
+    return <PlatformAccountPage />;
+  }
+
+  if (path === '/paid-services/dashboard') {
+    return <PlatformDashboardPage />;
+  }
+
+  // Server-verified Paid Services order status (canonical + Stripe backend return alias)
+  if (path.startsWith('/paid-services/orders/') || path.startsWith('/learn/orders/')) {
+    const prefix = path.startsWith('/paid-services/orders/')
+      ? '/paid-services/orders/'
+      : '/learn/orders/';
+    const rawOrderId = path.slice(prefix.length).split('/')[0]?.trim();
+    if (rawOrderId) {
+      let decodedOrderId = rawOrderId;
+      try {
+        decodedOrderId = decodeURIComponent(rawOrderId);
+      } catch {
+        decodedOrderId = rawOrderId;
+      }
+      return <PlatformOrderStatusPage orderId={decodedOrderId} key={decodedOrderId} />;
     }
   }
 
@@ -189,9 +234,11 @@ export default function App() {
   return (
     <RouterProvider>
       <LmsAuthProvider>
-        <Layout>
-          <PageRouter />
-        </Layout>
+        <PlatformAuthProvider>
+          <Layout>
+            <PageRouter />
+          </Layout>
+        </PlatformAuthProvider>
       </LmsAuthProvider>
     </RouterProvider>
   );

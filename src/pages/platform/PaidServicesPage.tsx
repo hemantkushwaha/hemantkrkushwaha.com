@@ -4,6 +4,7 @@ import type { PlatformProductDto, PlatformProductType } from '../../types/platfo
 import { Container } from '../../components/common/Container';
 import { SectionHeader } from '../../components/common/SectionHeader';
 import { ProductCard } from '../../components/platform/ProductCard';
+import { PlatformAuthBar } from '../../components/platform/PlatformAuthBar';
 import { usePageMetadata } from '../../hooks/usePageMetadata';
 import {
   fetchPublishedProducts,
@@ -90,12 +91,15 @@ export function PaidServicesPage() {
 
   return (
     <div className="space-y-12 sm:space-y-16 pb-20">
-      <SectionHeader
-        sectionTitle="Paid Services"
-        subtitle="Global Learning & Certification"
-        tagline="Structured mastery, assessed rigorously."
-        introDescription="Independent practice tests, skill assessments, certification exams, and learning bundles offered separately from university coursework. Transparent INR and USD pricing is shown where available."
-      />
+      <div>
+        <PlatformAuthBar />
+        <SectionHeader
+          sectionTitle="Paid Services"
+          subtitle="Global Learning & Certification"
+          tagline="Structured mastery, assessed rigorously."
+          introDescription="Independent practice tests, skill assessments, certification exams, and learning bundles offered separately from university coursework. Transparent INR and USD pricing is shown where available."
+        />
+      </div>
 
       <Container size="xl">
         <div className="space-y-8">

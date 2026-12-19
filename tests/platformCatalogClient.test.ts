@@ -106,7 +106,7 @@ async function runTests() {
     assert.equal((caught503 as PlatformApiError).status, 503);
     console.log('  ✅ PASS: 4. 503 PLATFORM_DB_UNAVAILABLE recognized for setup-pending UI state');
 
-    // 5. Generic 500 error mapped without being misclassified as setup pending
+    // 5. Generic 500 error mapped safely without leaking internal backend text
     globalThis.fetch = (async () =>
       new Response(JSON.stringify({ code: 'INTERNAL_ERROR', error: 'Unexpected failure.' }), {
         status: 500,
@@ -121,8 +121,8 @@ async function runTests() {
     }
     assert.ok(caught500 instanceof PlatformApiError);
     assert.equal(isPlatformDbUnavailableError(caught500), false);
-    assert.equal((caught500 as PlatformApiError).message, 'Unexpected failure.');
-    console.log('  ✅ PASS: 5. Non-503 errors surface cleanly as PlatformApiError');
+    assert.equal((caught500 as PlatformApiError).message, 'Unable to load the paid services catalog.');
+    console.log('  ✅ PASS: 5. Non-503 500 errors surface safely as PlatformApiError with fallback message');
 
     // 6. Empty catalog response handled safely
     globalThis.fetch = (async () =>

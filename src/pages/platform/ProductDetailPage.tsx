@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import type { PlatformProductDetailDto } from '../../types/platform';
 import { Container } from '../../components/common/Container';
+import { PlatformAuthBar } from '../../components/platform/PlatformAuthBar';
+import { ProductCheckoutPanel } from '../../components/platform/ProductCheckoutPanel';
 import { Link } from '../../router/RouterContext';
 import { usePageMetadata } from '../../hooks/usePageMetadata';
 import {
@@ -40,13 +42,11 @@ type ProductDetailState =
 export function ProductDetailPage({ slug }: ProductDetailPageProps) {
   const [state, setState] = useState<ProductDetailState>({ status: 'loading' });
   const [imageFailed, setImageFailed] = useState(false);
-  const [ctaNoticeVisible, setCtaNoticeVisible] = useState(false);
 
   const loadProduct = useCallback(
     async (signal?: AbortSignal) => {
       setState({ status: 'loading' });
       setImageFailed(false);
-      setCtaNoticeVisible(false);
       try {
         const product = await fetchProductDetailBySlug(slug, signal);
         setState({ status: 'ready', product });
@@ -100,8 +100,10 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
 
   return (
     <div className="space-y-10 sm:space-y-12 pb-20">
-      {/* Top Breadcrumb & Back Navigation */}
-      <div className="border-b border-stone-200/80 bg-stone-100/40 py-6 sm:py-8">
+      <div>
+        <PlatformAuthBar />
+        {/* Top Breadcrumb & Back Navigation */}
+        <div className="border-b border-stone-200/80 bg-stone-100/40 py-6 sm:py-8">
         <Container size="xl">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <nav
@@ -133,6 +135,7 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
             </Link>
           </div>
         </Container>
+        </div>
       </div>
 
       <Container size="xl">
@@ -272,7 +275,6 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
           const resources = Array.isArray(product.resources) ? product.resources : [];
           const assessments = Array.isArray(product.assessments) ? product.assessments : [];
           const hasCertificationAssessment = assessments.some((a) => a.isCertificationExam);
-          const ctaLabel = product.isFree ? 'Get Free Access' : 'Continue to Purchase';
 
           return (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
@@ -504,27 +506,11 @@ export function ProductDetailPage({ slug }: ProductDetailPageProps) {
                     )}
                   </div>
 
-                  {/* Primary CTA (Non-destructive placeholder for next phase) */}
-                  <div className="space-y-3">
-                    <button
-                      type="button"
-                      onClick={() => setCtaNoticeVisible(true)}
-                      className="w-full inline-flex items-center justify-center px-5 py-3 rounded-lg bg-stone-900 text-stone-50 text-sm font-medium hover:bg-stone-800 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-stone-900"
-                    >
-                      {ctaLabel}
-                    </button>
-
-                    {ctaNoticeVisible && (
-                      <div
-                        role="status"
-                        aria-live="polite"
-                        className="rounded-lg border border-stone-200 bg-stone-50 p-3.5 text-xs text-stone-700 leading-relaxed"
-                      >
-                        Learner accounts and{' '}
-                        {product.isFree ? 'free access claiming' : 'checkout'} will be available in the next phase. No order or access request has been submitted.
-                      </div>
-                    )}
-                  </div>
+                  {/* Free Enrollment / TEST-MODE Paid Checkout */}
+                  <ProductCheckoutPanel
+                    product={product}
+                    onEntitlementChanged={() => void loadProduct()}
+                  />
 
                   {/* Factual Program Summary */}
                   <dl className="divide-y divide-stone-200/80 border-t border-stone-200/80 text-sm">

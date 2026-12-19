@@ -17,6 +17,10 @@
       "destination": "/api/lms/[...path]"
     },
     {
+      "source": "/api/platform/((?!webhooks/).*)",
+      "destination": "/api/platform/[...path]"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

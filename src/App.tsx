@@ -24,6 +24,8 @@ import { GenerativeAiLabPage } from './pages/academics/GenerativeAiLabPage';
 import { GenerativeAiAssessmentsPage } from './pages/academics/GenerativeAiAssessmentsPage';
 import { FacultyPortalPage } from './pages/academics/FacultyPortalPage';
 import { WritingBooksPage } from './pages/writings/WritingBooksPage';
+import { PaidServicesPage } from './pages/platform/PaidServicesPage';
+import { ProductDetailPage } from './pages/platform/ProductDetailPage';
 import { LmsAuthProvider } from './context/LmsAuthContext';
 import { Container } from './components/common/Container';
 import { Compass } from 'lucide-react';
@@ -36,6 +38,20 @@ function PageRouter() {
     const rawSlug = path.slice('/content/'.length).split('/')[0]?.trim();
     if (rawSlug) {
       return <ContentDetailPage slug={rawSlug} key={rawSlug} />;
+    }
+  }
+
+  // Public Paid Services Product Detail route: /paid-services/product/:slug
+  if (path.startsWith('/paid-services/product/')) {
+    const rawSlug = path.slice('/paid-services/product/'.length).split('/')[0]?.trim();
+    if (rawSlug) {
+      let decodedSlug = rawSlug;
+      try {
+        decodedSlug = decodeURIComponent(rawSlug);
+      } catch {
+        decodedSlug = rawSlug;
+      }
+      return <ProductDetailPage slug={decodedSlug} key={decodedSlug} />;
     }
   }
 
@@ -136,6 +152,8 @@ function PageRouter() {
       return <WritingsPage />;
     case '/writings/books':
       return <WritingBooksPage />;
+    case '/paid-services':
+      return <PaidServicesPage />;
     case '/about':
       return <AboutPage />;
     default:

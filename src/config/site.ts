@@ -17,6 +17,7 @@ export const siteConfig = {
     { label: 'Publications', href: '/research/publications' },
     { label: 'Philosophy', href: '/philosophy' },
     { label: 'Writings', href: '/writings' },
+    { label: 'Paid Services', href: '/paid-services' },
     { label: 'About', href: '/about' },
   ] as NavLink[],
 };

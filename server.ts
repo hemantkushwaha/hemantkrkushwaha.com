@@ -9,10 +9,52 @@ import { googleAuthRouter } from './src/server/routes/googleAuthRoutes.js';
 import googleDriveRouter from './src/server/routes/googleDriveRoutes.js';
 import { visitorRouter } from './src/server/routes/visitorRoutes.js';
 import { lmsRouter } from './src/server/routes/lmsRoutes.js';
+import { platformRouter } from './src/server/routes/platformRoutes.js';
+import {
+  processRazorpayWebhookRaw,
+  processStripeWebhookRaw,
+} from './src/server/services/platformWebhookService.js';
 
 async function startServer() {
   const app = express();
   const PORT = 3000;
+
+  // Global Paid Learning Platform raw-body webhooks MUST precede express.json()
+  app.post(
+    '/api/platform/webhooks/razorpay',
+    express.raw({ type: 'application/json', limit: '1mb' }),
+    async (req, res) => {
+      const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const result = await processRazorpayWebhookRaw({
+        rawBody,
+        signatureHeader:
+          typeof req.headers['x-razorpay-signature'] === 'string'
+            ? req.headers['x-razorpay-signature']
+            : undefined,
+        eventIdHeader:
+          typeof req.headers['x-razorpay-event-id'] === 'string'
+            ? req.headers['x-razorpay-event-id']
+            : undefined,
+      });
+      res.status(result.httpStatus).json(result.body);
+    }
+  );
+
+  app.post(
+    '/api/platform/webhooks/stripe',
+    express.raw({ type: 'application/json', limit: '1mb' }),
+    async (req, res) => {
+      const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const result = await processStripeWebhookRaw({
+        rawBody,
+        signatureHeader:
+          typeof req.headers['stripe-signature'] === 'string'
+            ? req.headers['stripe-signature']
+            : undefined,
+      });
+      res.status(result.httpStatus).json(result.body);
+    }
+  );
 
   app.use(express.json({ limit: '60mb' }));
   app.use(express.urlencoded({ extended: true, limit: '60mb' }));
@@ -70,6 +112,9 @@ async function startServer() {
 
   // Secure Generative AI Learning Hub LMS API (Auth, RBAC, Calendar, View-Only Resources, Assessments)
   app.use('/api/lms', lmsRouter);
+
+  // Global Paid Learning & Certification Platform API (isolated platform_* tables, test mode)
+  app.use('/api/platform', platformRouter);
 
   // Vite middleware for development or static serving for production
   if (process.env.NODE_ENV !== 'production') {

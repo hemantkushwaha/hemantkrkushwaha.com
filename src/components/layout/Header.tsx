@@ -66,7 +66,7 @@ export function Header() {
               <Link
                 key={link.label}
                 href={link.href}
-                className="px-3.5 py-2 text-sm font-medium text-stone-700 hover:text-stone-950 hover:bg-stone-100 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-stone-900"
+                className="px-2.5 lg:px-3 py-2 text-sm font-medium text-stone-700 hover:text-stone-950 hover:bg-stone-100 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-stone-900"
                 activeClassName="text-stone-950 bg-stone-200/70 font-semibold"
               >
                 {link.label}

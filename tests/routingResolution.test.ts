@@ -36,6 +36,22 @@ async function runRoutingTests() {
   assert.ok(lmsIdx >= 0 && spaIdx > lmsIdx, 'LMS rewrite must precede SPA fallback rewrite');
   console.log('  ✅ PASS: 1.3 Explicit /api/lms/:path* rewrite exists before SPA fallback');
 
+  const platformRewrite = vercelConfig.rewrites.find(
+    (r: any) => r.source === '/api/platform/((?!webhooks/).*)'
+  );
+  assert.ok(platformRewrite, 'Must contain explicit rewrite for /api/platform/((?!webhooks/).*)');
+  assert.equal(platformRewrite.destination, '/api/platform/[...path]');
+  const platformIdx = vercelConfig.rewrites.findIndex(
+    (r: any) => r.source === '/api/platform/((?!webhooks/).*)'
+  );
+  assert.ok(platformIdx >= 0 && spaIdx > platformIdx, 'Platform rewrite must precede SPA fallback');
+  const platformCatchAllRegex = /^\/api\/platform\/((?!webhooks\/).*)$/;
+  assert.match('/api/platform/auth/status', platformCatchAllRegex);
+  assert.match('/api/platform/products', platformCatchAllRegex);
+  assert.doesNotMatch('/api/platform/webhooks/razorpay', platformCatchAllRegex);
+  assert.doesNotMatch('/api/platform/webhooks/stripe', platformCatchAllRegex);
+  console.log('  ✅ PASS: 1.4 /api/platform/* rewrite precedes SPA fallback and excludes raw-body webhooks');
+
   // Verify SPA fallback does not intercept /api routes
   const spaFallback = vercelConfig.rewrites.find(
     (r: any) => r.destination === '/index.html'
@@ -77,11 +93,15 @@ async function runRoutingTests() {
     '/api/lms/auth/status',
     '/api/lms/auth/student/login',
     '/api/lms/courses/CSE407/calendar',
+    '/api/platform/auth/status',
+    '/api/platform/products',
+    '/api/platform/webhooks/razorpay',
+    '/api/platform/webhooks/stripe',
   ];
   for (const route of apiRoutes) {
     assert.doesNotMatch(route, /^\/((?!api\/).*)?$/, `API route ${route} must NOT match SPA fallback`);
   }
-  console.log('  ✅ PASS: 3. API routes (/api/google-drive/files, /preview, /auth, /ingest, /lms) bypass SPA fallback');
+  console.log('  ✅ PASS: 3. API routes (/api/google-drive/files, /preview, /auth, /ingest, /lms, /platform) bypass SPA fallback');
 
   // Verify serverless files exist on disk
   const previewServerlessPath = path.join(process.cwd(), 'api/google-drive/files/[fileId]/preview.ts');
@@ -95,6 +115,10 @@ async function runRoutingTests() {
 
   const lmsServerlessPath = path.join(process.cwd(), 'api/lms/[...path].ts');
   assert.ok(fs.existsSync(lmsServerlessPath), 'api/lms/[...path].ts must exist');
+
+  assert.ok(fs.existsSync(path.join(process.cwd(), 'api/platform/[...path].ts')), 'api/platform/[...path].ts must exist');
+  assert.ok(fs.existsSync(path.join(process.cwd(), 'api/platform/webhooks/razorpay.ts')), 'api/platform/webhooks/razorpay.ts must exist');
+  assert.ok(fs.existsSync(path.join(process.cwd(), 'api/platform/webhooks/stripe.ts')), 'api/platform/webhooks/stripe.ts must exist');
   console.log('  ✅ PASS: 4. Serverless function source files exist at target locations');
 
   console.log('================================================================');

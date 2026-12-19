@@ -1082,6 +1082,33 @@ export class SupabaseLmsRepository implements LmsRepository {
 
     if (!signInRes.error && signInRes.data.session?.access_token && signInRes.data.user) {
       let profile = await this.fetchProfileByAuthUserId(signInRes.data.user.id);
+
+      // Supabase Auth is the source of truth for email confirmation. Keep the LMS
+      // profile in sync on login, but only activate a still-pending student account.
+      // This deliberately does not reactivate accounts deactivated by faculty.
+      if (
+        profile?.role === 'student' &&
+        profile.email === email &&
+        Boolean(signInRes.data.user.email_confirmed_at) &&
+        profile.accountStatus === 'pending_verification'
+      ) {
+        const { error: syncErr } = await sb
+          .from('student_profiles')
+          .update({ email_verified: true, account_status: 'active' })
+          .eq('id', profile.accountId)
+          .eq('role', 'student')
+          .eq('email', email)
+          .eq('email_verified', false)
+          .eq('account_status', 'pending_verification');
+
+        if (syncErr) {
+          mapSupabaseDbError(syncErr, 'Failed to sync confirmed student email.');
+        }
+
+        // Re-read the authoritative row (also handles a concurrent verification).
+        profile = await this.fetchProfileByAuthUserId(signInRes.data.user.id);
+      }
+
       const envEmail = process.env.FACULTY_ADMIN_EMAIL?.trim().toLowerCase();
       const envPass = process.env.FACULTY_ADMIN_PASSWORD?.trim();
       if (
